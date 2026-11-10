@@ -11,11 +11,4 @@
     - id: chrome-eye-tools
       name: './plugins/chrome-eye-tools/index.js'
 
-# Bridge plugin — serves the GUI and proxies to the webserver.
-# guiPort defaults to 3080; profiles override via config.port/guiPort.
-- insert:
-    - id: chrome-eye-bridge
-      name: './plugins/chrome-eye-bridge/index.js'
-      config:
-        port: 3081
-        guiPort: 3080
+

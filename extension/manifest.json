@@ -1,6 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chrome Eye",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6RA6TGE+SBv/un0+qPPhxE0ZipRp+SKG0d45OwjbE0XT5Lwrw1O566Y9ub9jOvDGZFSE329N0xfaczJlBvoIid2krQkiH1qBTPSJGBIQb3Dr92NMi4uEOo0Gv8GH9AvdSTybg9OsCZ9eDqxjVm5qbwI+Xp6zwLDqVtEpcO2GZyo/uYwvZkJm+GV3ZOAyyQd8t3cQJ+o8xjiOUq6MJHuG1bD9esA6xV3JkjFx+RFQkRFsB9zm25B+tYlnXokjTB5jmcRz/Au7DaELOwm11ezBGuEMP/SBDxSx2KNtR5vNcM969PwKUhX0YC8kX7jrSTBYBJXGe0miPfAI1eK7vaJrmQIDAQAB",
   "version": "1.0",
   "description": "DeepSeek Harness side panel with shared context.",
   "permissions": [

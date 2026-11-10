@@ -631,7 +631,7 @@
         <button id="ts-add" title="Confirm: the checked pages attach to your next prompt (captured fresh when you send it)" disabled>→ Add to session</button>
         <div id="ts-dd-status"></div>
     </div>
-    <iframe id="dsh-iframe" src="http://127.0.0.1:3081"></iframe>
+    <iframe id="dsh-iframe" src="about:blank"></iframe>
     <!-- Task G1: dark card over the iframe area while the bridge is
          unreachable (a failed cross-origin iframe renders an unstyleable
          white page). panel.js probeConn() sets data-state to
@@ -640,7 +640,7 @@
     <div id="bridge-overlay" data-state="connecting">
         <div class="bridge-overlay-card">
             <div class="bridge-overlay-title" id="bridge-overlay-title">Connecting…</div>
-            <div class="bridge-overlay-msg" id="bridge-overlay-msg">reaching the chrome-eye bridge on 127.0.0.1:3081</div>
+            <div class="bridge-overlay-msg" id="bridge-overlay-msg">reaching the chrome-eye bridge…</div>
         </div>
     </div>
     <!-- Agent-drive screenshot preview: the chrome-eye model tool

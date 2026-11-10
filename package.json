@@ -18,10 +18,13 @@
     "postinstall": "node postinstall.mjs"
   },
   "engines": {
-    "dsh": ">=0.1.2 <0.2.0"
+    "dsh": ">=0.1.2"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.2"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",

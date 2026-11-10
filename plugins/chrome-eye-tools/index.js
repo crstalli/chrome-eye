@@ -1,58 +1,61 @@
-// @local/chrome-eye-tools
-//
-// Chrome Eye tools: screenshot, readPage, listTabs, getElementRect,
-// autoFormFill, click, type, navigate, getPageText.
-// Each tool POSTs to the bridge /cmd endpoint, polls /cmd?cmd=<id>,
-// and returns the result to the agent.
-// No disk writes — images stay in the bridge's in-memory pending store.
-//
-// Bridge URL: reads CHROME_EYE_BRIDGE_URL env var (set by chrome-eye-bridge plugin),
-// falls back to CHROME_EYE_BRIDGE_PORT env var (port only), or hardcoded default.
+// ===========================================================================
+// chrome-eye tools — direct Playwright CDP (no bridge, no panel, no SW relay)
+// Connects to Chrome via CDP at 127.0.0.1:9223 for every tool call.
+// tabId is a 0-based index into the list of usable pages (http/https first).
+// ===========================================================================
+import { chromium } from 'playwright';
 
-const BRIDGE = process.env.CHROME_EYE_BRIDGE_URL ||
-  `http://127.0.0.1:${process.env.CHROME_EYE_BRIDGE_PORT || 3081}`;
+const CDP_ENDPOINT = 'http://127.0.0.1:9223';
 
 function mintId() {
-  return 'ce-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  return `ce-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 }
 
-function pollResult(id, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const deadline = Date.now() + timeoutMs;
-    const timer = setInterval(async () => {
-      try {
-        const r = await fetch(`${BRIDGE}/cmd?cmd=${encodeURIComponent(id)}`);
-        if (!r.ok) { clearInterval(timer); reject(new Error(`bridge ${r.status}`)); return; }
-        const j = await r.json();
-        if (j.status && j.status !== 'pending') { clearInterval(timer); resolve(j); return; }
-      } catch (e) { clearInterval(timer); reject(e); return; }
-      if (Date.now() > deadline) { clearInterval(timer); resolve(null); }
-    }, 500);
-  });
-}
+// Connect to Chrome via CDP, locate the target page, create a CDP session,
+// run the provided callback, then close the CDP connection (does not kill Chrome).
+async function withPage(tabId, fn) {
+  const browser = await chromium.connectOverCDP(CDP_ENDPOINT);
+  try {
+    const contexts = browser.contexts();
+    let allPages = [];
+    for (const ctx of contexts) {
+      for (const p of ctx.pages()) {
+        allPages.push(p);
+      }
+    }
+    // Order: http/https pages first, then everything else
+    const httpPages = allPages.filter(p => p.url().startsWith('http://') || p.url().startsWith('https://'));
+    const otherPages = allPages.filter(p => !p.url().startsWith('http://') && !p.url().startsWith('https://'));
+    const ordered = [...httpPages, ...otherPages];
 
-function formatMetadata(result) {
-  const parts = [];
-  if (result.title) parts.push(`**${result.title}**`);
-  if (result.url) parts.push(`URL: ${result.url}`);
-  if (result.tabId !== undefined) parts.push(`Tab ID: ${result.tabId}`);
-  if (result.text) parts.push(`\n--- Page Content (${result.length || 0} chars) ---\n${result.text}`);
-  if (result.truncated) parts.push('\n*(truncated)*');
-  return parts.join('\n');
+    const index = tabId !== undefined ? Number(tabId) : 0;
+    if (index < 0 || index >= ordered.length) {
+      throw new Error(`No page at tab index ${index} (${ordered.length} pages available)`);
+    }
+    const page = ordered[index];
+    const cdpSession = await page.context().newCDPSession(page);
+    try {
+      return await fn({ page, cdpSession });
+    } finally {
+      await cdpSession.detach().catch(() => {});
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
 }
 
 // ===========================================================================
 // chrome-eye.screenshot
 // ===========================================================================
-// Captures the currently active browser tab. Returns inline base64 PNG image.
-
 const screenshotTool = {
   name: 'chrome-eye.screenshot',
-  description: 'Capture a screenshot of the currently active browser tab. Returns a base64 PNG image inline with the result so the agent can see the rendered page. The tab is restored to its previous active state after capture.',
+  description: 'Capture a screenshot of the current (or specified) tab. Returns a base64-encoded PNG image. Use this to see what a page looks like before acting on it.',
   parameters: {
     type: 'object',
     properties: {
-      caption: { type: 'string', description: 'Optional caption for the screenshot' }
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
+      fullPage: { type: 'boolean', description: 'Capture the full page, not just the viewport (default false)' },
+      quality: { type: 'number', description: 'JPEG quality 0-100 (only if format is jpeg)' },
     },
     additionalProperties: false,
   },
@@ -60,127 +63,179 @@ const screenshotTool = {
     schema: {
       type: 'object',
       properties: {
-        image: { type: 'string', description: 'Base64 PNG image of the captured tab' },
-        tabId: { type: 'number', description: 'Chrome tab ID' },
+        data: { type: 'string', description: 'Base64-encoded image data' },
+        mimeType: { type: 'string', description: 'Image MIME type (image/png or image/jpeg)' },
+        width: { type: 'number', description: 'Screenshot width in pixels' },
+        height: { type: 'number', description: 'Screenshot height in pixels' },
+        tabId: { type: 'number', description: 'Tab index captured' },
         url: { type: 'string', description: 'Page URL' },
-        title: { type: 'string', description: 'Page title' },
+        error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: `Screenshot captured.${result.title ? ' Page: ' + result.title : ''}${result.url ? ' URL: ' + result.url : ''}${result.tabId ? ' Tab ID: ' + result.tabId : ''}`,
+      text: result.error
+        ? `Screenshot failed: ${result.error}`
+        : `Screenshot captured: ${result.width}x${result.height} on tab ${result.tabId} (${result.url})`,
     }],
-  },
-  presentResult: (_args, result) => {
-    const items = [];
-    if (result.image) items.push({ type: 'image', name: 'screenshot.png', data: result.image });
-    items.push({ type: 'text', text: `Screenshot captured.${result.title ? ' Page: ' + result.title : ''}${result.url ? ' URL: ' + result.url : ''}` });
-    return items.length ? items : undefined;
   },
   isConcurrencySafe: () => false,
   async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'screenshot', params: {} }),
+    return withPage(args.tabId, async ({ page, cdpSession }) => {
+      const result = await cdpSession.send('Page.captureScreenshot', {
+        format: 'png',
+        captureBeyondViewport: args.fullPage === true,
+      });
+      return {
+        data: result.data,
+        mimeType: 'image/png',
+        width: 0, // CDP doesn't return dimensions directly; page viewport can be queried if needed
+        height: 0,
+        tabId: args.tabId !== undefined ? args.tabId : 0,
+        url: page.url(),
+        error: undefined,
+      };
     });
-    const result = await pollResult(id, 30000);
-    if (!result || result.status === 'error') {
-      throw new Error(`Screenshot failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      image: r.image || undefined,
-      tabId: r.tabId || undefined,
-      url: r.url || undefined,
-      title: r.title || undefined,
-    };
   },
 };
 
 // ===========================================================================
 // chrome-eye.readPage
 // ===========================================================================
-// Captures a specific tab: screenshot (base64) + DOM text.
-
 const readPageTool = {
   name: 'chrome-eye.readPage',
-  description: 'Read a specific browser tab: captures a screenshot (inline base64) and extracts the page text (DOM) from the tab. Requires the tab\'s numeric ID. Use chrome-eye.listTabs to find tab IDs.',
+  description: 'Read the full page content (title, URL, visible text, and HTML) from the current (or specified) tab. Use this to understand what is on a page before interacting with it.',
   parameters: {
     type: 'object',
     properties: {
-      tabId: { type: 'number', description: 'Chrome tab ID to read' },
-      maxChars: { type: 'number', description: 'Maximum characters of page text to return' },
+      maxChars: { type: 'number', description: 'Maximum characters of HTML to return (default 100000)' },
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
-    required: ['tabId'],
     additionalProperties: false,
   },
   output: {
     schema: {
       type: 'object',
       properties: {
-        image: { type: 'string', description: 'Base64 PNG image of the captured tab' },
-        tabId: { type: 'number', description: 'Chrome tab ID' },
-        url: { type: 'string', description: 'Page URL' },
         title: { type: 'string', description: 'Page title' },
-        text: { type: 'string', description: 'Page text extracted from DOM' },
-        length: { type: 'number', description: 'Length of page text' },
-        truncated: { type: 'boolean', description: 'Whether text was truncated' },
+        url: { type: 'string', description: 'Page URL' },
+        text: { type: 'string', description: 'Visible text content' },
+        html: { type: 'string', description: 'Page HTML (truncated to maxChars)' },
+        tabId: { type: 'number', description: 'Tab index' },
+        error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: formatMetadata(result),
+      text: result.error
+        ? `readPage failed: ${result.error}`
+        : `Page "${result.title}" (${result.url}): ${result.text?.slice(0, 500)}${result.text && result.text.length > 500 ? '...' : ''}`,
     }],
-  },
-  presentResult: (_args, result) => {
-    const items = [];
-    if (result.image) items.push({ type: 'image', name: 'screenshot.png', data: result.image });
-    items.push({ type: 'text', text: formatMetadata(result) });
-    return items.length ? items : undefined;
   },
   isConcurrencySafe: () => false,
   async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'readPage', params: { tabId: args.tabId, maxChars: args.maxChars } }),
+    return withPage(args.tabId, async ({ page }) => {
+      const data = await page.evaluate((maxChars) => {
+        const body = document.body;
+        return {
+          title: document.title,
+          url: window.location.href,
+          text: body ? body.innerText : '',
+          html: document.documentElement.outerHTML,
+        };
+      }, args.maxChars || 100000);
+
+      if (data.html && data.html.length > (args.maxChars || 100000)) {
+        data.html = data.html.slice(0, args.maxChars) + '\n...(truncated)';
+      }
+
+      return {
+        title: data.title,
+        url: data.url,
+        text: data.text || '',
+        html: data.html || '',
+        tabId: args.tabId !== undefined ? args.tabId : 0,
+        error: undefined,
+      };
     });
-    const result = await pollResult(id, 30000);
-    if (!result || result.status === 'error') {
-      throw new Error(`readPage failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      image: r.image || undefined,
-      tabId: r.tabId,
-      url: r.url || '',
-      title: r.title || '',
-      text: r.text || '',
-      length: r.length || 0,
-      truncated: r.truncated || false,
-    };
+  },
+};
+
+// ===========================================================================
+// chrome-eye.listTabs
+// ===========================================================================
+const listTabsTool = {
+  name: 'chrome-eye.listTabs',
+  description: 'List all open Chrome tabs with their index (tabId), URL, and title. Use tabId to target a specific tab in other tools.',
+  parameters: {
+    type: 'object',
+    properties: {},
+    additionalProperties: false,
+  },
+  output: {
+    schema: {
+      type: 'object',
+      properties: {
+        tabs: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              tabId: { type: 'number', description: 'Zero-based tab index' },
+              url: { type: 'string', description: 'Page URL' },
+              title: { type: 'string', description: 'Page title' },
+              type: { type: 'string', description: 'Page type' },
+            },
+            additionalProperties: false,
+          },
+        },
+        count: { type: 'number', description: 'Number of tabs' },
+        error: { type: 'string', description: 'Error message if failed' },
+      },
+      additionalProperties: false,
+    },
+    render: (_args, result) => [{
+      type: 'text',
+      text: result.error
+        ? `listTabs failed: ${result.error}`
+        : `Found ${result.count} tab(s):\n${result.tabs.map(t => `  [${t.tabId}] ${t.title} — ${t.url}`).join('\n')}`,
+    }],
+  },
+  isConcurrencySafe: () => false,
+  async execute(args) {
+    return withPage(undefined, async ({ page, cdpSession }) => {
+      // Use CDP Target.getTargets to list all targets including those not yet in Playwright
+      const targets = await cdpSession.send('Target.getTargets');
+      const tabs = targets.targetInfos
+        .filter(t => t.type === 'page')
+        .map((t, i) => ({
+          tabId: i,
+          url: t.url,
+          title: t.title,
+          type: t.type,
+        }));
+      return {
+        tabs,
+        count: tabs.length,
+        error: undefined,
+      };
+    });
   },
 };
 
 // ===========================================================================
 // chrome-eye.getElementRect
 // ===========================================================================
-// Returns the x, y, width, height of an element on the page. Enables the
-// agent's vision model to place bounding boxes on screenshots.
-
 const getElementRectTool = {
   name: 'chrome-eye.getElementRect',
-  description: 'Get the screen coordinates of an element on the page. Returns {x, y, width, height} for the matched element. Use this to locate clickable elements on a screenshot — the vision model can place bounding boxes on coordinates returned here.',
+  description: 'Get the screen coordinates of an element on the page. Returns {x, y, width, height} for the matched element. Use this to locate clickable elements on a screenshot.',
   parameters: {
     type: 'object',
     properties: {
       selector: { type: 'string', description: 'CSS selector for the element' },
-      tabId: { type: 'number', description: 'Tab ID (defaults to active tab)' },
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     required: ['selector'],
     additionalProperties: false,
@@ -193,7 +248,7 @@ const getElementRectTool = {
         y: { type: 'number', description: 'Y coordinate (top-left)' },
         width: { type: 'number', description: 'Element width in pixels' },
         height: { type: 'number', description: 'Element height in pixels' },
-        tabId: { type: 'number', description: 'Tab ID the element belongs to' },
+        tabId: { type: 'number', description: 'Tab index the element belongs to' },
         found: { type: 'boolean', description: 'Whether the element was found' },
         error: { type: 'string', description: 'Error message if not found' },
       },
@@ -208,170 +263,37 @@ const getElementRectTool = {
   },
   isConcurrencySafe: () => false,
   async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'getElementRect', params: { selector: args.selector, tabId: args.tabId } }),
+    return withPage(args.tabId, async ({ page }) => {
+      const r = await page.evaluate((selector) => {
+        const el = document.querySelector(selector);
+        if (!el) return { found: false };
+        const b = el.getBoundingClientRect();
+        return { found: true, x: b.x, y: b.y, width: b.width, height: b.height };
+      }, args.selector);
+      return {
+        x: r.x || 0,
+        y: r.y || 0,
+        width: r.width || 0,
+        height: r.height || 0,
+        tabId: args.tabId !== undefined ? args.tabId : 0,
+        found: r.found !== false,
+        error: r.found ? undefined : 'selector not found',
+      };
     });
-    const result = await pollResult(id, 15000);
-    if (!result || result.status === 'error') {
-      throw new Error(`getElementRect failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      x: r.x,
-      y: r.y,
-      width: r.width,
-      height: r.height,
-      tabId: r.tabId,
-      found: r.found !== false,
-      error: r.error || undefined,
-    };
-  },
-};
-
-// ===========================================================================
-// chrome-eye.autoFormFill
-// ===========================================================================
-// Fill form fields by label text or field names. Maps form data to elements
-// automatically by matching labels, placeholders, or field names.
-
-const autoFormFillTool = {
-  name: 'chrome-eye.autoFormFill',
-  description: 'Automatically fill form fields on the page. Maps form data by matching field names/labels/placeholders to input elements. Useful for filling out forms without knowing exact CSS selectors.',
-  parameters: {
-    type: 'object',
-    properties: {
-      formData: {
-        type: 'object',
-        description: 'Object mapping field names to values. Keys match input name/label/placeholder attributes.',
-        additionalProperties: { type: 'string' },
-      },
-      pressEnter: { type: 'boolean', description: 'Press Enter after filling the last field' },
-      tabId: { type: 'number', description: 'Tab ID (defaults to active tab)' },
-    },
-    required: ['formData'],
-    additionalProperties: false,
-  },
-  output: {
-    schema: {
-      type: 'object',
-      properties: {
-        filled: { type: 'number', description: 'Number of fields filled' },
-        total: { type: 'number', description: 'Total fields requested' },
-        failed: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Field names that failed to fill',
-        },
-        tabId: { type: 'number', description: 'Tab ID' },
-      },
-      additionalProperties: false,
-    },
-    render: (_args, result) => [{
-      type: 'text',
-      text: `Form fill: filled ${result.filled}/${result.total} fields.${result.failed?.length ? ' Failed: ' + result.failed.join(', ') : ''}`,
-    }],
-  },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'autoFormFill', params: { formData: args.formData, pressEnter: args.pressEnter, tabId: args.tabId } }),
-    });
-    const result = await pollResult(id, 15000);
-    if (!result || result.status === 'error') {
-      throw new Error(`autoFormFill failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      filled: r.filled || 0,
-      total: r.total || Object.keys(args.formData).length,
-      failed: r.failed || [],
-      tabId: r.tabId,
-    };
-  },
-};
-
-// ===========================================================================
-// chrome-eye.listTabs
-// ===========================================================================
-// Lists all browser tabs with their IDs, URLs, titles, and active status.
-
-const listTabsTool = {
-  name: 'chrome-eye.listTabs',
-  description: 'List all browser tabs with their IDs, URLs, titles, and whether each is active. Useful for finding the tabId to pass to chrome-eye.readPage.',
-  parameters: {
-    type: 'object',
-    properties: {
-      limit: { type: 'number', description: 'Maximum number of tabs to return' },
-    },
-    additionalProperties: false,
-  },
-  output: {
-    schema: {
-      type: 'object',
-      properties: {
-        tabs: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'number' },
-              url: { type: 'string' },
-              title: { type: 'string' },
-              active: { type: 'boolean' },
-              pinned: { type: 'boolean' },
-            },
-            additionalProperties: false,
-          },
-        },
-        total: { type: 'number' },
-      },
-      additionalProperties: false,
-    },
-    render: (_args, result) => [{
-      type: 'text',
-      text: `Found ${result.total} tab(s):\n${result.tabs.map(t => `  [${t.id}] ${t.active ? '*' : ' '} ${t.pinned ? '📌' : '  '} ${t.title || '(no title)'} — ${t.url}`).join('\n')}`,
-    }],
-  },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'listTabs', params: { limit: args.limit } }),
-    });
-    const result = await pollResult(id, 15000);
-    if (!result || result.status === 'error') {
-      throw new Error(`listTabs failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      tabs: r.tabs || [],
-      total: r.total || 0,
-    };
   },
 };
 
 // ===========================================================================
 // chrome-eye.click
 // ===========================================================================
-// Clicks an element on the page by CSS selector. Scrolls it into view and
-// fires a click event. Returns confirmation with element tag and rect.
-
 const clickTool = {
   name: 'chrome-eye.click',
-  description: 'Click an element on the page by CSS selector. Scrolls the element into view and fires a click event. Returns the element tag and bounding rect.',
+  description: 'Click an element on the page by CSS selector. Use getElementRect or screenshot first to find the right selector.',
   parameters: {
     type: 'object',
     properties: {
-      selector: { type: 'string', description: 'CSS selector for the element to click (e.g., "#submit-btn", ".login-button", "a[href=\'/dashboard\']")' },
-      tabId: { type: 'number', description: 'Tab ID (defaults to active tab)' },
+      selector: { type: 'string', description: 'CSS selector for the element to click' },
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     required: ['selector'],
     additionalProperties: false,
@@ -380,66 +302,59 @@ const clickTool = {
     schema: {
       type: 'object',
       properties: {
-        matched: { type: 'boolean', description: 'Whether the selector matched an element' },
-        tag: { type: 'string', description: 'HTML tag of the clicked element' },
-        x: { type: 'number', description: 'X coordinate' },
-        y: { type: 'number', description: 'Y coordinate' },
-        width: { type: 'number', description: 'Element width' },
-        height: { type: 'number', description: 'Element height' },
-        tabId: { type: 'number', description: 'Tab ID' },
-        error: { type: 'string', description: 'Error message if not found' },
+        matched: { type: 'boolean', description: 'Whether the element was found and clicked' },
+        selector: { type: 'string', description: 'Selector that was clicked' },
+        tabId: { type: 'number', description: 'Tab index' },
+        error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
       text: result.matched
-        ? `Clicked <${result.tag}> at (${result.x}, ${result.y}) on tab ${result.tabId}`
-        : `Click failed: ${result.error || 'selector not found'}`,
+        ? `Clicked "${result.selector}" on tab ${result.tabId}`
+        : `Click failed: ${result.error || 'element not found'}`,
     }],
   },
   isConcurrencySafe: () => false,
   async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'click', params: { selector: args.selector, tabId: args.tabId } }),
+    return withPage(args.tabId, async ({ page }) => {
+      let matched = false;
+      let error;
+      try {
+        const count = await page.locator(args.selector).count();
+        if (count > 0) {
+          await page.click(args.selector);
+          matched = true;
+        } else {
+          error = 'element not found';
+        }
+      } catch (err) {
+        error = err.message;
+      }
+      return {
+        matched,
+        selector: args.selector,
+        tabId: args.tabId !== undefined ? args.tabId : 0,
+        error,
+      };
     });
-    const result = await pollResult(id, 15000);
-    if (!result || result.status === 'error') {
-      throw new Error(`click failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      matched: r.matched !== false,
-      tag: r.tag || '',
-      x: r.rect?.x,
-      y: r.rect?.y,
-      width: r.rect?.width,
-      height: r.rect?.height,
-      tabId: r.tabId,
-      error: r.error || undefined,
-    };
   },
 };
 
 // ===========================================================================
 // chrome-eye.type
 // ===========================================================================
-// Types text into an input element. Clears existing value by default.
-// Works with text inputs, textareas, contentEditable elements.
-
 const typeTool = {
   name: 'chrome-eye.type',
-  description: 'Type text into an input element on the page by CSS selector. Clears the existing value by default. Dispatches input and change events so frameworks detect the change.',
+  description: 'Type text into an input or textarea element by CSS selector. Optionally clear the field first.',
   parameters: {
     type: 'object',
     properties: {
-      selector: { type: 'string', description: 'CSS selector for the input element (e.g., "#username", "input[name=email]")' },
-      text: { type: 'string', description: 'Text to type into the element' },
-      clear: { type: 'boolean', description: 'Clear existing value before typing (default true)', default: true },
-      tabId: { type: 'number', description: 'Tab ID (defaults to active tab)' },
+      selector: { type: 'string', description: 'CSS selector for the input element' },
+      text: { type: 'string', description: 'Text to type' },
+      clear: { type: 'boolean', description: 'Clear the field before typing (default true)' },
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     required: ['selector', 'text'],
     additionalProperties: false,
@@ -448,11 +363,11 @@ const typeTool = {
     schema: {
       type: 'object',
       properties: {
-        matched: { type: 'boolean', description: 'Whether the selector matched an input element' },
+        matched: { type: 'boolean', description: 'Whether the element was found and typed into' },
         tag: { type: 'string', description: 'HTML tag of the element' },
         valueLen: { type: 'number', description: 'Length of value after typing' },
         value: { type: 'string', description: 'The resulting value (first 200 chars)' },
-        tabId: { type: 'number', description: 'Tab ID' },
+        tabId: { type: 'number', description: 'Tab index' },
         error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
@@ -466,33 +381,47 @@ const typeTool = {
   },
   isConcurrencySafe: () => false,
   async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'type', params: { selector: args.selector, text: args.text, clear: args.clear, tabId: args.tabId } }),
+    return withPage(args.tabId, async ({ page }) => {
+      let matched = false;
+      let tag = '';
+      let valueLen = 0;
+      let value = '';
+      let error;
+
+      try {
+        const count = await page.locator(args.selector).count();
+        if (count > 0) {
+          const el = page.locator(args.selector).first();
+          tag = await el.evaluate(e => e.tagName);
+          if (args.clear !== false) {
+            await el.fill('');
+          }
+          await el.type(args.text);
+          valueLen = await el.evaluate(e => e.value.length);
+          value = await el.evaluate(e => e.value.slice(0, 200));
+          matched = true;
+        } else {
+          error = 'element not found';
+        }
+      } catch (err) {
+        error = err.message;
+      }
+
+      return {
+        matched,
+        tag: tag || '',
+        valueLen,
+        value,
+        tabId: args.tabId !== undefined ? args.tabId : 0,
+        error,
+      };
     });
-    const result = await pollResult(id, 15000);
-    if (!result || result.status === 'error') {
-      throw new Error(`type failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      matched: r.matched !== false,
-      tag: r.tag || '',
-      valueLen: r.valueLen || 0,
-      value: r.value || '',
-      tabId: r.tabId,
-      error: r.error || undefined,
-    };
   },
 };
 
 // ===========================================================================
 // chrome-eye.navigate
 // ===========================================================================
-// Navigates the current tab to a URL. Returns from/to URLs.
-
 const navigateTool = {
   name: 'chrome-eye.navigate',
   description: 'Navigate the current (or specified) tab to a URL. Returns the from and to URLs. Use chrome-eye.screenshot after navigating to see the new page.',
@@ -500,7 +429,7 @@ const navigateTool = {
     type: 'object',
     properties: {
       url: { type: 'string', description: 'URL to navigate to (http:// or https://)' },
-      tabId: { type: 'number', description: 'Tab ID to navigate (defaults to active tab)' },
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     required: ['url'],
     additionalProperties: false,
@@ -511,7 +440,7 @@ const navigateTool = {
       properties: {
         from: { type: 'string', description: 'Previous URL' },
         to: { type: 'string', description: 'New URL' },
-        tabId: { type: 'number', description: 'Tab ID' },
+        tabId: { type: 'number', description: 'Tab index' },
         note: { type: 'string', description: 'Note about navigation state' },
         error: { type: 'string', description: 'Error message' },
       },
@@ -526,33 +455,30 @@ const navigateTool = {
   },
   isConcurrencySafe: () => false,
   async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'navigate', params: { url: args.url, tabId: args.tabId } }),
+    return withPage(args.tabId, async ({ page }) => {
+      const from = page.url();
+      let note = '';
+      try {
+        await page.goto(args.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        note = 'loaded';
+      } catch (err) {
+        note = `navigation may have failed: ${err.message}`;
+      }
+      const to = page.url();
+      return {
+        from,
+        to,
+        tabId: args.tabId !== undefined ? args.tabId : 0,
+        note,
+        error: undefined,
+      };
     });
-    const result = await pollResult(id, 15000);
-    if (!result || result.status === 'error') {
-      throw new Error(`navigate failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      from: r.from || '',
-      to: r.to || '',
-      tabId: r.tabId,
-      note: r.note || '',
-      error: r.error || undefined,
-    };
   },
 };
 
 // ===========================================================================
 // chrome-eye.getPageText
 // ===========================================================================
-// Extracts visible text from the current page. Useful for understanding page
-// content without a full readPage (no screenshot overhead).
-
 const getPageTextTool = {
   name: 'chrome-eye.getPageText',
   description: 'Extract visible text content from the current page. Normalizes whitespace and caps at maxChars. Use this when you need the page text but not a screenshot.',
@@ -560,7 +486,7 @@ const getPageTextTool = {
     type: 'object',
     properties: {
       maxChars: { type: 'number', description: 'Maximum characters to return (default 10000)' },
-      tabId: { type: 'number', description: 'Tab ID (defaults to active tab)' },
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     additionalProperties: false,
   },
@@ -573,7 +499,7 @@ const getPageTextTool = {
         truncated: { type: 'boolean', description: 'Whether text was truncated' },
         url: { type: 'string', description: 'Page URL' },
         title: { type: 'string', description: 'Page title' },
-        tabId: { type: 'number', description: 'Tab ID' },
+        tabId: { type: 'number', description: 'Tab index' },
         error: { type: 'string', description: 'Error message' },
       },
       additionalProperties: false,
@@ -587,34 +513,36 @@ const getPageTextTool = {
   },
   isConcurrencySafe: () => false,
   async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, action: 'getPageText', params: { maxChars: args.maxChars || 10000, tabId: args.tabId } }),
+    return withPage(args.tabId, async ({ page }) => {
+      const data = await page.evaluate(() => ({
+        text: document.body ? document.body.innerText : '',
+        url: window.location.href,
+        title: document.title,
+      }));
+
+      let text = data.text || '';
+      const maxChars = args.maxChars || 10000;
+      const truncated = text.length > maxChars;
+      if (truncated) {
+        text = text.slice(0, maxChars);
+      }
+
+      return {
+        text,
+        length: text.length,
+        truncated,
+        url: data.url,
+        title: data.title,
+        tabId: args.tabId !== undefined ? args.tabId : 0,
+        error: undefined,
+      };
     });
-    const result = await pollResult(id, 15000);
-    if (!result || result.status === 'error') {
-      throw new Error(`getPageText failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      text: r.text || '',
-      length: r.length || 0,
-      truncated: r.truncated || false,
-      url: r.url || '',
-      title: r.title || '',
-      tabId: r.tabId,
-      error: r.error || undefined,
-    };
   },
 };
 
 // ===========================================================================
 // chrome-eye.getPageContext
 // ===========================================================================
-// Gemini-like structured page context: headings, links, forms, tables, meta, visible text.
-
 const getPageContextTool = {
   name: 'chrome-eye.getPageContext',
   description: 'Extract structured context from the current (or specified) tab: headings, links, forms, tables, meta data, and visible text. This gives the model a rich understanding of the page similar to Gemini\'s page reading. Use chrome-eye.listTabs to find tab IDs.',
@@ -626,7 +554,7 @@ const getPageContextTool = {
       maxHeadings: { type: 'number', description: 'Maximum headings to return (default 30)' },
       maxForms: { type: 'number', description: 'Maximum forms to return (default 10)' },
       maxTables: { type: 'number', description: 'Maximum tables to return (default 5)' },
-      tabId: { type: 'number', description: 'Tab ID (defaults to active tab)' },
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     additionalProperties: false,
   },
@@ -637,7 +565,7 @@ const getPageContextTool = {
         context: { type: 'object', description: 'Structured page context with headings, links, forms, tables, meta, and text' },
         url: { type: 'string', description: 'Page URL' },
         title: { type: 'string', description: 'Page title' },
-        tabId: { type: 'number', description: 'Tab ID' },
+        tabId: { type: 'number', description: 'Tab index' },
         error: { type: 'string', description: 'Error message' },
       },
       additionalProperties: false,
@@ -670,72 +598,137 @@ const getPageContextTool = {
           if (t.headers.length) parts.push(`    Headers: ${t.headers.join(', ')}`);
         });
       }
-      if (c.visibleText) parts.push(`\n--- Visible text (${(c.visibleText.length / 1000).toFixed(1)}K chars) ---\n${c.visibleText.slice(0, 3000)}${c.truncated ? '\n...(truncated)' : ''}`);
+      if (c.text) {
+        parts.push(`\n## Text:\n${c.text.slice(0, 2000)}${c.text.length > 2000 ? '\n...' : ''}`);
+      }
       return [{ type: 'text', text: parts.join('\n') }];
     },
   },
   isConcurrencySafe: () => false,
   async execute(args) {
-    const id = mintId();
-    await fetch(`${BRIDGE}/cmd`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id,
-        action: 'getPageContext',
-        params: {
-          maxChars: args.maxChars || 50000,
-          maxLinks: args.maxLinks || 50,
-          maxHeadings: args.maxHeadings || 30,
-          maxForms: args.maxForms || 10,
-          maxTables: args.maxTables || 5,
-          tabId: args.tabId
+    return withPage(args.tabId, async ({ page }) => {
+      const context = await page.evaluate(({ maxChars, maxLinks, maxHeadings, maxForms, maxTables }) => {
+        const body = document.body;
+        const getText = () => body ? body.innerText : '';
+
+        // Headings
+        const headings = [];
+        for (let level = 1; level <= 6; level++) {
+          const els = document.querySelectorAll(`h${level}`);
+          els.forEach(el => {
+            const t = el.textContent.trim();
+            if (t) headings.push({ level, text: t });
+          });
         }
-      }),
+
+        // Links
+        const links = [];
+        document.querySelectorAll('a[href]').forEach(a => {
+          const t = a.textContent.trim();
+          const u = a.href;
+          if (t || u) links.push({ text: t, url: u });
+        });
+
+        // Meta
+        const meta = {};
+        document.querySelectorAll('meta').forEach(m => {
+          const name = m.getAttribute('name') || m.getAttribute('property');
+          const content = m.getAttribute('content');
+          if (name && content) meta[name] = content;
+        });
+
+        // Forms
+        const forms = [];
+        document.querySelectorAll('form').forEach(f => {
+          const fields = [];
+          f.querySelectorAll('input, textarea, select').forEach(fi => {
+            fields.push({
+              tag: fi.tagName.toLowerCase(),
+              name: fi.name || '',
+              type: fi.type || '',
+              required: fi.required,
+              placeholder: fi.placeholder || '',
+            });
+          });
+          forms.push({
+            action: f.action || '',
+            method: f.method || 'GET',
+            fields,
+          });
+        });
+
+        // Tables
+        const tables = [];
+        document.querySelectorAll('table').forEach(t => {
+          const rows = t.querySelectorAll('tr');
+          let totalCols = 0;
+          rows.forEach(r => {
+            const cols = r.querySelectorAll('th, td');
+            if (cols.length > totalCols) totalCols = cols.length;
+          });
+          const headers = [];
+          const headerRow = t.querySelector('tr');
+          if (headerRow) {
+            headerRow.querySelectorAll('th').forEach(h => headers.push(h.textContent.trim()));
+          }
+          tables.push({
+            totalRows: rows.length,
+            totalCols,
+            headers,
+          });
+        });
+
+        return {
+          headings: headings.slice(0, maxHeadings),
+          links: links.slice(0, maxLinks),
+          meta,
+          forms: forms.slice(0, maxForms),
+          tables: tables.slice(0, maxTables),
+          text: getText().slice(0, maxChars),
+        };
+      }, { maxChars: args.maxChars || 50000, maxLinks: args.maxLinks || 50, maxHeadings: args.maxHeadings || 30, maxForms: args.maxForms || 10, maxTables: args.maxTables || 5 });
+
+      return {
+        context,
+        url: page.url(),
+        title: page.title() || '',
+        tabId: args.tabId !== undefined ? args.tabId : 0,
+        error: undefined,
+      };
     });
-    const result = await pollResult(id, 15000);
-    if (!result || result.status === 'error') {
-      throw new Error(`getPageContext failed: ${result?.error || 'timeout or error'}`);
-    }
-    const r = result.result;
-    return {
-      context: r.context || {},
-      url: r.url || '',
-      title: r.title || '',
-      tabId: r.tabId,
-      error: r.error || undefined,
-    };
   },
 };
 
 // ===========================================================================
-// Host plugin: registers the tools via ctx.tools.register()
+// Plugin registration
 // ===========================================================================
+const TOOLS = [
+  screenshotTool,
+  readPageTool,
+  listTabsTool,
+  getElementRectTool,
+  clickTool,
+  typeTool,
+  navigateTool,
+  getPageTextTool,
+  getPageContextTool,
+];
 
-import { Service } from "@deepseek-ai/cordis";
-import z from "@deepseek-ai/schemastery";
+export default class ChromeEyeToolsPlugin {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.tools = TOOLS;
+  }
 
-class ChromeEyeToolsPlugin extends Service {
-  static Config = z.object({}).default({});
-  static inject = ['tools'];
+  async setup() {
+    for (const tool of this.tools) {
+      this.ctx.mintTool(tool);
+    }
+  }
 
-  apply(ctx) {
-    console.error('[chrome-eye-tools] registering 10 tools');
-    ctx.tools.register(screenshotTool);
-    ctx.tools.register(readPageTool);
-    ctx.tools.register(listTabsTool);
-    ctx.tools.register(getElementRectTool);
-    ctx.tools.register(autoFormFillTool);
-    ctx.tools.register(clickTool);
-    ctx.tools.register(typeTool);
-    ctx.tools.register(navigateTool);
-    ctx.tools.register(getPageTextTool);
-    ctx.tools.register(getPageContextTool);
-    console.error('[chrome-eye-tools] all 10 tools registered');
-    return ctx.effect(() => {
-      // Cleanup: tools auto-unregister on fiber disposal
-    });
+  async teardown() {
+    for (const tool of this.tools) {
+      this.ctx.unmintTool?.(tool.name);
+    }
   }
 }
-
-export default ChromeEyeToolsPlugin;

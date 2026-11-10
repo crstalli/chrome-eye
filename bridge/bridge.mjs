@@ -97,7 +97,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { request as httpRequest } from 'node:http';
-import wsPkg from '/mnt/f/npm-global/lib/node_modules/@deepseek-ai/dsh/node_modules/ws/index.js';
+import wsPkg from 'ws';
 const { WebSocket: WSClient, WebSocketServer: WSServer } = wsPkg;
 import { DatabaseSync as SQLiteDB } from 'node:sqlite';
 
@@ -109,7 +109,7 @@ const UPSTREAM_HOST = '127.0.0.1';
 const UPSTREAM_PORT = Number(process.env.CHROME_EYE_GUI_PORT ?? 3080);
 const UPSTREAM_HTTP = `http://${UPSTREAM_HOST}:${UPSTREAM_PORT}`;
 const UPSTREAM_AUTHORITY = `${UPSTREAM_HOST}:${UPSTREAM_PORT}`;
-const HOST = '127.0.0.1';
+const HOST = process.env.CHROME_EYE_BRIDGE_HOST ?? '0.0.0.0';
 const PORT = Number(process.env.CHROME_EYE_BRIDGE_PORT ?? 3081);
 const MAX_BODY = 64 * 1024 * 1024; // base64 screenshots can be several MB
 

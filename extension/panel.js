@@ -74,28 +74,40 @@
   // 'chrome-eye:screenshot' so the preview overlay updates live.
   // ------------------------------------------------------------------
   // Discover bridge port: probe the well-known endpoint on the default port,
-  // fall back to probing common ports if needed.
-  var BRIDGE_URL = 'http://127.0.0.1:3081';
+  // fall back to probing common ports if needed. Once the bridge answers
+  // .well-known/bridge-info it tells us both the bridge port and the GUI port;
+  // the DSH iframe is then pointed at the GUI port so it loads correctly.
+  var BRIDGE_URL = null;
   var BRIDGE_PORTS = [3081, 3099, 3082, 3083];
+
+  function probeWellKnown(port) {
+    return fetch('http://127.0.0.1:' + port + '/.well-known/bridge-info', { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('not ok');
+        return r.json();
+      });
+  }
+
+  function setIframeGui(guiPort) {
+    var iframe = document.getElementById('dsh-iframe');
+    if (iframe) iframe.src = 'http://127.0.0.1:' + guiPort;
+  }
 
   function discoverBridgeUrl() {
     // First try the well-known endpoint on the default port.
-    fetch('http://127.0.0.1:3081/.well-known/bridge-info', { cache: 'no-store' })
-      .then(function (r) { return r.json(); })
+    probeWellKnown(3081)
       .then(function (info) {
         BRIDGE_URL = 'http://127.0.0.1:' + info.port;
+        if (info.guiPort) setIframeGui(info.guiPort);
       })
       .catch(function () {
         // Fallback: probe common ports.
         (function probe(ports, idx) {
           if (idx >= ports.length) return;
-          fetch('http://127.0.0.1:' + ports[idx] + '/.well-known/bridge-info', { cache: 'no-store' })
-            .then(function (r) {
-              if (r.ok) return r.json();
-              throw new Error('not ok');
-            })
+          probeWellKnown(ports[idx])
             .then(function (info) {
               BRIDGE_URL = 'http://127.0.0.1:' + info.port;
+              if (info.guiPort) setIframeGui(info.guiPort);
             })
             .catch(function () {
               probe(ports, idx + 1);
@@ -190,10 +202,14 @@
   // the SW will execute + broadcast the screenshot back to this overlay.
   function ssCaptureActive() {
     if (!ssOverlay) return;
+    if (!BRIDGE_URL) {
+      setStatus('bridge not yet discovered', true);
+      return;
+    }
     ssUserDismissed = false;
     ssShowLoading('capturing active tab…');
     var id = 'ss-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-    fetch(CMD_BASE + '/cmd', {
+    fetch(BRIDGE_URL + '/cmd', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: id, action: 'screenshot', params: {} })
@@ -231,7 +247,8 @@
   (function () {
     var relayed = {};
     function pollCmds() {
-      fetch(CMD_BASE + '/cmd/pending', { cache: 'no-store' })
+      if (!BRIDGE_URL) return;
+      fetch(BRIDGE_URL + '/cmd/pending', { cache: 'no-store' })
         .then(function (res) { return res.json(); })
         .then(function (data) {
           if (!data || !data.ok || !data.pending) return;
