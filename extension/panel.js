@@ -1,3 +1,4 @@
+console.log('[chrome-eye] panel.js loaded');
 // Chrome Eye panel (T11.6) — no share button anymore: the context chip row
 // in the embedded GUI (content.js) is the share UI. The panel's job here is
 // (1) tell the service worker when the side panel opens/closes (that drives
@@ -24,6 +25,7 @@
   // Fire-and-forget, callback form: safe during unload (no open port to
   // hold, lastError swallowed — the SW handler needs no response).
   function tellSw(type) {
+    if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
     try {
       chrome.runtime.sendMessage({ type: type }, function () {
         void chrome.runtime.lastError;
@@ -90,15 +92,17 @@
 
   function setIframeGui(guiPort) {
     var iframe = document.getElementById('dsh-iframe');
-    if (iframe) iframe.src = 'http://127.0.0.1:' + guiPort;
+    if (iframe) { console.log('[chrome-eye] Setting iframe.src to:', BRIDGE_URL); iframe.src = BRIDGE_URL; } // Use bridge URL (CORS + host_permissions)
   }
 
-  function discoverBridgeUrl() {
+function discoverBridgeUrl() {
     // First try the well-known endpoint on the default port.
     probeWellKnown(3081)
       .then(function (info) {
         BRIDGE_URL = 'http://127.0.0.1:' + info.port;
+        console.log('[chrome-eye] BRIDGE_URL set to:', BRIDGE_URL);
         if (info.guiPort) setIframeGui(info.guiPort);
+        if (typeof probeConn === 'function') probeConn();
       })
       .catch(function () {
         // Fallback: probe common ports.
@@ -107,7 +111,9 @@
           probeWellKnown(ports[idx])
             .then(function (info) {
               BRIDGE_URL = 'http://127.0.0.1:' + info.port;
+              console.log('[chrome-eye] BRIDGE_URL set to:', BRIDGE_URL);
               if (info.guiPort) setIframeGui(info.guiPort);
+              if (typeof probeConn === 'function') probeConn();
             })
             .catch(function () {
               probe(ports, idx + 1);
@@ -360,7 +366,9 @@
       connSegment(connGui, 'GUI: down', 'ce-conn-bad');
       connSegment(connBridge, 'bridge: down', 'ce-conn-bad');
     }
+    if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
     try {
+      console.log('[chrome-eye] probeConn fetching:', BRIDGE_URL + '/');
       fetch(BRIDGE_URL + '/', { cache: 'no-store' }).then(up).catch(down);
     } catch (e) {
       down();
@@ -406,6 +414,7 @@
 
   function postToIframe(obj) {
     if (!dshIframe || !dshIframe.contentWindow) return;
+    if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
     try {
       dshIframe.contentWindow.postMessage(obj, BRIDGE_URL);
     } catch (e) { /* frame not navigated yet */ }
@@ -497,6 +506,7 @@
     // (e.g. panel.js re-evaluated after an extension reload) — kick off
     // one round now. (document is same-origin here: the extension's
     // host_permissions cover :3081, so the cross-check is allowed.)
+    if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
     try {
       if (dshIframe.contentWindow && dshIframe.contentWindow.document &&
           dshIframe.contentWindow.document.readyState === 'complete') {
@@ -813,7 +823,8 @@
   // null result covers "no response").
   function swRequest(type, extra) {
     return new Promise(function (resolve) {
-      try {
+      if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
+    try {
         var msg = { type: type };
         if (extra) {
           for (var k in extra) {
@@ -832,7 +843,8 @@
 
   function findGuiTabId() {
     return new Promise(function (resolve) {
-      try {
+      if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
+    try {
         chrome.tabs.query({ url: 'http://127.0.0.1:3080/*' }, function (tabs) {
           void chrome.runtime.lastError;
           resolve(tabs && tabs.length ? tabs[0].id : null);

@@ -1,3 +1,5 @@
+// Enable side panel on action click
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(e => console.error('sidePanel setup failed:', e));
 "use strict";
 
 // Chrome Eye service worker.
@@ -7,9 +9,7 @@
 //  2. Drive actions (type / click / navigate / getPageText / screenshot /
 //     listTabs / getActiveTab / active / driveType / driveGetPageText).
 //  3. Per-tab screenshot with automatic original-tab restoration.
-//
-// The service worker is the only place in the extension that can see EVERY
-// tab's content; the content script only sees its own page.
+//  4. Panel tab staging (list-tabs, stage-tab, unstage-tab, add-staged, panel-state).
 
 console.log('Chrome Eye service worker active');
 
@@ -17,14 +17,11 @@ console.log('Chrome Eye service worker active');
 // Helpers
 // ---------------------------------------------------------------------------
 
-// Whether a URL is a real web page (http/https) — not chrome://,
-// file://, about:, chrome-extension://, or the DSH web page itself.
 function isWebUrl(url) {
   if (!url) return false;
   return url.indexOf('http://') === 0 || url.indexOf('https://') === 0;
 }
 
-// The DSH web GUI URL (used to detect the GUI tab and avoid targeting it).
 function isGuiUrl(url) {
   if (!url) return false;
   return url.indexOf('chrome-extension://') === 0 ||
@@ -32,9 +29,6 @@ function isGuiUrl(url) {
          url.indexOf('chrome-extension://chrome-eye') === 0;
 }
 
-// Resolve the tab to operate on. If `tabId` is given, get that tab.
-// Otherwise return the active web tab in the current window (not the DSH GUI).
-// Falls back to the first web tab in any window.
 function resolveTargetTab(tabId) {
   if (typeof tabId === 'number' && isFinite(tabId)) {
     return chrome.tabs.get(tabId).then(function (tab) {
@@ -47,7 +41,6 @@ function resolveTargetTab(tabId) {
       throw new Error('no tab with id ' + tabId);
     });
   }
-  // First: active tab that is a real web URL
   var activeTab = chrome.tabs.query({ active: true, currentWindow: true });
   return activeTab.then(function (activeTabs) {
     if (activeTabs && activeTabs.length) {
@@ -57,7 +50,6 @@ function resolveTargetTab(tabId) {
         }
       }
     }
-    // Second: any web tab in the current window
     var windowTabs = chrome.tabs.query({ currentWindow: true });
     return windowTabs.then(function (tabs) {
       if (tabs) {
@@ -67,16 +59,12 @@ function resolveTargetTab(tabId) {
           }
         }
       }
-      // Last resort: the active tab itself (may be a panel/extension)
       if (activeTabs && activeTabs.length) return activeTabs[0];
       throw new Error('no web tab found');
     });
   });
 }
 
-// Per-tab screenshot. captureVisibleTab can only target the active tab in a
-// window, so we must activate the target tab first. After capture we restore
-// the previously active tab so the user's view is unchanged.
 function captureTabScreenshot(tab) {
   var windowId = tab.windowId;
   var hasWindow = typeof windowId === 'number' && windowId >= 0;
@@ -92,7 +80,6 @@ function captureTabScreenshot(tab) {
         hasWindow ? windowId : undefined,
         { format: 'png' }
       ).then(function (dataUrl) {
-        // Restore the original active tab so the user's view is unchanged.
         if (originalActive && originalActive !== tab.id) {
           chrome.tabs.update(originalActive, { active: true }).catch(function () {});
         }
@@ -104,12 +91,76 @@ function captureTabScreenshot(tab) {
 }
 
 // ---------------------------------------------------------------------------
+// Tab staging state (panel ↔ SW)
+// ---------------------------------------------------------------------------
+
+var stagedTabs = []; // [{id, title, url, favIconUrl, active}]
+
+function getWebTabsInCurrentWindow() {
+  return chrome.tabs.query({ currentWindow: true }).then(function (tabs) {
+    return tabs.filter(function (t) { return isWebUrl(t.url) && !isGuiUrl(t.url); });
+  });
+}
+
+function listTabsHandler() {
+  return getWebTabsInCurrentWindow().then(function (tabs) {
+    var out = [];
+    for (var i = 0; i < tabs.length; i++) {
+      var t = tabs[i];
+      out.push({
+        id: t.id,
+        title: t.title || '',
+        url: t.url || '',
+        favIconUrl: t.favIconUrl || '',
+        active: false
+      });
+    }
+    return chrome.tabs.query({ active: true, currentWindow: true }).then(function (act) {
+      if (act && act.length) {
+        for (var j = 0; j < out.length; j++) {
+          if (out[j].id === act[0].id) out[j].active = true;
+        }
+      }
+      return { ok: true, tabs: out };
+    });
+  });
+}
+
+function stageTabHandler(tabId) {
+  return getWebTabsInCurrentWindow().then(function (tabs) {
+    var tab = tabs.find(function (t) { return t.id === tabId; });
+    if (!tab) return { ok: false, error: 'tab not found' };
+    var exists = stagedTabs.find(function (s) { return s.id === tabId; });
+    if (!exists) {
+      stagedTabs.push({
+        id: tab.id,
+        title: tab.title || '',
+        url: tab.url || '',
+        favIconUrl: tab.favIconUrl || '',
+        active: tab.active
+      });
+    }
+    return { ok: true, staged: stagedTabs };
+  });
+}
+
+function unstageTabHandler(tabId) {
+  stagedTabs = stagedTabs.filter(function (s) { return s.id !== tabId; });
+  return Promise.resolve({ ok: true, staged: stagedTabs });
+}
+
+function addStagedHandler() {
+  return Promise.resolve({ ok: true, staged: stagedTabs });
+}
+
+function panelStateHandler() {
+  return Promise.resolve({ ok: true, staged: stagedTabs });
+}
+
+// ---------------------------------------------------------------------------
 // Command dispatch
 // ---------------------------------------------------------------------------
 
-// Relay one drive action to the target tab's content script; if there is no
-// live receiver (tab opened before install/reload) inject content.js once and
-// retry — mirroring captureTab's best-effort fallback.
 function driveOnTab(tabId, verb, params) {
   var msg = { type: 'chrome-eye:drive:' + verb };
   for (var k in params) {
@@ -162,7 +213,6 @@ function executeCmd(cmd) {
       });
     }
     if (action === 'active') {
-      // Activate a tab by id and bring its window into focus.
       if (typeof params.tabId !== 'number') throw new Error('active requires params.tabId');
       return chrome.tabs.get(params.tabId).then(function (t) {
         if (!t || t.id == null) throw new Error('active: no tab with id ' + params.tabId);
@@ -216,7 +266,6 @@ function executeCmd(cmd) {
         };
       });
     }
-
     if (action === 'getPageContext') {
       return driveOnTab(tab.id, 'getPageContext', {
         maxChars: typeof params.maxChars === 'number' ? params.maxChars : 50000,
@@ -236,8 +285,6 @@ function executeCmd(cmd) {
       });
     }
     if (action === 'readPage') {
-      // Capture a specific tab: screenshot (base64) + DOM text.
-      // Requires params.tabId (the tab to read).
       if (!params.tabId || typeof params.tabId !== 'number') {
         throw new Error('readPage requires params.tabId (a numeric tab id)');
       }
@@ -246,7 +293,6 @@ function executeCmd(cmd) {
           throw new Error('tab ' + params.tabId + ' is not a web page');
         }
         var hasWindow = typeof targetTab.windowId === 'number' && targetTab.windowId >= 0;
-        // Activate the target tab, capture screenshot, get page text.
         var originalActive;
         return chrome.tabs.query({ active: true, currentWindow: true }).then(function (act) {
           originalActive = act && act.length ? act[0].id : null;
@@ -254,18 +300,15 @@ function executeCmd(cmd) {
         }).then(function () {
           return chrome.tabs.update(targetTab.id, { active: true });
         }).then(function () {
-          // Capture screenshot in background (activate target first).
           return chrome.tabs.captureVisibleTab(
             hasWindow ? targetTab.windowId : undefined,
             { format: 'png' }
           );
         }).then(function (dataUrl) {
-          // Restore original active tab.
           if (originalActive && originalActive !== targetTab.id) {
             chrome.tabs.update(originalActive, { active: true }).catch(function () {});
           }
           var image = dataUrl.indexOf(',') >= 0 ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl;
-          // Get page text from the target tab via content script.
           return driveOnTab(targetTab.id, 'getPageText', { maxChars: typeof params.maxChars === 'number' ? params.maxChars : 10000 }).then(function (r) {
             return {
               ok: true,
@@ -294,17 +337,12 @@ function executeCmd(cmd) {
       });
     }
     if (action === 'getElementRect') {
-      // Get the bounding rect of an element — enables vision model to place
-      // bounding boxes on screenshots for clickable element targeting.
       if (!params.selector) throw new Error('getElementRect requires params.selector');
       return driveOnTab(tab.id, 'getElementRect', { selector: params.selector }).then(function (r) {
         return { ok: true, action: action, tabId: tab.id, url: tab.url, found: !!r.found, x: r.x || 0, y: r.y || 0, width: r.width || 0, height: r.height || 0, error: r.error || undefined };
       });
     }
     if (action === 'autoFormFill') {
-      // Automatically fill form fields by matching field names to labels,
-      // placeholders, or name attributes. Useful for filling out forms without
-      // knowing exact CSS selectors.
       if (!params.formData || typeof params.formData !== 'object') {
         throw new Error('autoFormFill requires params.formData (object mapping field names to values)');
       }
@@ -319,7 +357,6 @@ function executeCmd(cmd) {
 }
 
 // The loopback bridge that owns the /cmd pipeline.
-// Discovered via .well-known/bridge-info on startup; falls back to :3081.
 var BRIDGE = 'http://127.0.0.1:3081';
 (function discoverBridge() {
   fetch('http://127.0.0.1:3081/.well-known/bridge-info', { cache: 'no-store' })
@@ -330,10 +367,6 @@ var BRIDGE = 'http://127.0.0.1:3081';
     .catch(function () { /* keep default :3081 */ });
 })();
 
-// Post an executed command result to the bridge so its pending store
-// (and the agent polling GET /cmd?cmd=<id>) resolves. The bridge
-// writes any base64 result.image to CAPTURES_DIR/<id>.png and replaces
-// it with result.imagePath.
 function postCmdResult(id, result, error) {
   return fetch(BRIDGE + '/cmd/result', {
     method: 'POST',
@@ -342,24 +375,54 @@ function postCmdResult(id, result, error) {
   }).catch(function () { /* loopback down; swallow */ });
 }
 
-// Handle a relayed command from the side panel.
-// The panel polls GET /cmd/pending and forwards each as
-//   { type: 'chrome-eye:cmd', cmdId: <id>, action: <a>, params: <p> }
-// where cmdId is the exact id the agent used. We must echo it back verbatim
-// (as the bridge's pending store key) or the result lands on the wrong row.
+// ---------------------------------------------------------------------------
+// Message listener (handles both cmd relay and panel staging)
+// ---------------------------------------------------------------------------
+
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
-  if (!message || !message.type || message.type !== 'chrome-eye:cmd') {
-    sendResponse({ type: 'chrome-eye:cmd-result', id: message && (message.id || message.cmdId) || '', ok: false, error: 'expected type chrome-eye:cmd' });
-    return;
+  if (!message || !message.type) {
+    sendResponse({ ok: false, error: 'missing message type' });
+    return false;
   }
-  var id = message.cmdId || message.id || 'anon';
-  executeCmd(message).then(function (result) {
-    sendResponse({ type: 'chrome-eye:cmd-result', id: id, ok: true, ...result });
-    postCmdResult(id, result, null).then(function () {});
-  }, function (err) {
-    var msg = String((err && err.message) || err);
-    sendResponse({ type: 'chrome-eye:cmd-result', id: id, ok: false, error: msg });
-    postCmdResult(id, null, msg).then(function () {});
-  });
-  return true; // keep the channel open for the async response
+
+  var type = message.type;
+
+  // Panel staging messages
+  if (type === 'chrome-eye:list-tabs') {
+    listTabsHandler().then(sendResponse);
+    return true;
+  }
+  if (type === 'chrome-eye:stage-tab') {
+    stageTabHandler(message.tabId).then(sendResponse);
+    return true;
+  }
+  if (type === 'chrome-eye:unstage-tab') {
+    unstageTabHandler(message.tabId).then(sendResponse);
+    return true;
+  }
+  if (type === 'chrome-eye:add-staged') {
+    addStagedHandler().then(sendResponse);
+    return true;
+  }
+  if (type === 'chrome-eye:panel-state') {
+    panelStateHandler().then(sendResponse);
+    return true;
+  }
+
+  // Bridge relay (existing)
+  if (type === 'chrome-eye:cmd') {
+    var id = message.cmdId || message.id || 'anon';
+    executeCmd(message).then(function (result) {
+      sendResponse({ type: 'chrome-eye:cmd-result', id: id, ok: true, ...result });
+      postCmdResult(id, result, null).then(function () {});
+    }, function (err) {
+      var msg = String((err && err.message) || err);
+      sendResponse({ type: 'chrome-eye:cmd-result', id: id, ok: false, error: msg });
+      postCmdResult(id, null, msg).then(function () {});
+    });
+    return true;
+  }
+
+  sendResponse({ ok: false, error: 'unknown message type: ' + type });
+  return false;
 });

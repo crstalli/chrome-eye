@@ -8,7 +8,6 @@
 # Chrome Eye model-facing tools: screenshot, readPage, listTabs, getElementRect,
 # autoFormFill, click, type, navigate, getPageText.
 - insert:
-    - id: chrome-eye-tools
-      name: './plugins/chrome-eye-tools/index.js'
-
+    - id: chrome-eye-bridge
+      name: '/mnt/f/ai/chrome-eye/plugins/chrome-eye-bridge/index.js'
 

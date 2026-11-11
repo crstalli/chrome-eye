@@ -5,6 +5,10 @@
 // ===========================================================================
 import { chromium } from 'playwright';
 
+import { Service } from "@deepseek-ai/cordis";
+import z from "@deepseek-ai/schemastery";
+import { defineTool } from "@deepseek-ai/dsh-tools";
+
 const CDP_ENDPOINT = 'http://127.0.0.1:9223';
 
 function mintId() {
@@ -80,22 +84,25 @@ const screenshotTool = {
         : `Screenshot captured: ${result.width}x${result.height} on tab ${result.tabId} (${result.url})`,
     }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(args.tabId, async ({ page, cdpSession }) => {
-      const result = await cdpSession.send('Page.captureScreenshot', {
-        format: 'png',
-        captureBeyondViewport: args.fullPage === true,
-      });
-      return {
-        data: result.data,
-        mimeType: 'image/png',
-        width: 0, // CDP doesn't return dimensions directly; page viewport can be queried if needed
-        height: 0,
-        tabId: args.tabId !== undefined ? args.tabId : 0,
-        url: page.url(),
-        error: undefined,
-      };
+  async execute({ tabId, fullPage, quality }) {
+    return withPage(tabId, async ({ page }) => {
+      try {
+        const screenshot = await page.screenshot({
+          fullPage: fullPage ?? false,
+          type: quality ? 'jpeg' : 'png',
+          quality: quality,
+        });
+        return {
+          data: screenshot.toString('base64'),
+          mimeType: quality ? 'image/jpeg' : 'image/png',
+          width: screenshot.width,
+          height: screenshot.height,
+          tabId: tabId ?? 0,
+          url: page.url(),
+        };
+      } catch (e) {
+        return { error: e.message, tabId: tabId ?? 0, url: page.url() };
+      }
     });
   },
 };
@@ -105,11 +112,10 @@ const screenshotTool = {
 // ===========================================================================
 const readPageTool = {
   name: 'chrome-eye.readPage',
-  description: 'Read the full page content (title, URL, visible text, and HTML) from the current (or specified) tab. Use this to understand what is on a page before interacting with it.',
+  description: 'Read the full HTML content of the current (or specified) tab. Returns the page HTML as a string.',
   parameters: {
     type: 'object',
     properties: {
-      maxChars: { type: 'number', description: 'Maximum characters of HTML to return (default 100000)' },
       tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     additionalProperties: false,
@@ -118,47 +124,26 @@ const readPageTool = {
     schema: {
       type: 'object',
       properties: {
-        title: { type: 'string', description: 'Page title' },
+        html: { type: 'string', description: 'Full page HTML' },
         url: { type: 'string', description: 'Page URL' },
-        text: { type: 'string', description: 'Visible text content' },
-        html: { type: 'string', description: 'Page HTML (truncated to maxChars)' },
-        tabId: { type: 'number', description: 'Tab index' },
+        tabId: { type: 'number', description: 'Tab index read' },
         error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: result.error
-        ? `readPage failed: ${result.error}`
-        : `Page "${result.title}" (${result.url}): ${result.text?.slice(0, 500)}${result.text && result.text.length > 500 ? '...' : ''}`,
+      text: result.error ? `Read page failed: ${result.error}` : `Page HTML read (${result.html.length} chars) from tab ${result.tabId} (${result.url})`,
     }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(args.tabId, async ({ page }) => {
-      const data = await page.evaluate((maxChars) => {
-        const body = document.body;
-        return {
-          title: document.title,
-          url: window.location.href,
-          text: body ? body.innerText : '',
-          html: document.documentElement.outerHTML,
-        };
-      }, args.maxChars || 100000);
-
-      if (data.html && data.html.length > (args.maxChars || 100000)) {
-        data.html = data.html.slice(0, args.maxChars) + '\n...(truncated)';
+  async execute({ tabId }) {
+    return withPage(tabId, async ({ page }) => {
+      try {
+        const html = await page.content();
+        return { html, url: page.url(), tabId: tabId ?? 0 };
+      } catch (e) {
+        return { error: e.message, tabId: tabId ?? 0, url: page.url() };
       }
-
-      return {
-        title: data.title,
-        url: data.url,
-        text: data.text || '',
-        html: data.html || '',
-        tabId: args.tabId !== undefined ? args.tabId : 0,
-        error: undefined,
-      };
     });
   },
 };
@@ -168,7 +153,7 @@ const readPageTool = {
 // ===========================================================================
 const listTabsTool = {
   name: 'chrome-eye.listTabs',
-  description: 'List all open Chrome tabs with their index (tabId), URL, and title. Use tabId to target a specific tab in other tools.',
+  description: 'List all open tabs/pages in the connected Chrome instance. Returns an array of tab info with index, URL, and title.',
   parameters: {
     type: 'object',
     properties: {},
@@ -183,45 +168,46 @@ const listTabsTool = {
           items: {
             type: 'object',
             properties: {
-              tabId: { type: 'number', description: 'Zero-based tab index' },
+              index: { type: 'number', description: 'Tab index' },
               url: { type: 'string', description: 'Page URL' },
               title: { type: 'string', description: 'Page title' },
-              type: { type: 'string', description: 'Page type' },
             },
             additionalProperties: false,
           },
         },
-        count: { type: 'number', description: 'Number of tabs' },
         error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: result.error
-        ? `listTabs failed: ${result.error}`
-        : `Found ${result.count} tab(s):\n${result.tabs.map(t => `  [${t.tabId}] ${t.title} — ${t.url}`).join('\n')}`,
+      text: result.error ? `List tabs failed: ${result.error}` : `Found ${result.tabs.length} tabs`,
     }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(undefined, async ({ page, cdpSession }) => {
-      // Use CDP Target.getTargets to list all targets including those not yet in Playwright
-      const targets = await cdpSession.send('Target.getTargets');
-      const tabs = targets.targetInfos
-        .filter(t => t.type === 'page')
-        .map((t, i) => ({
-          tabId: i,
-          url: t.url,
-          title: t.title,
-          type: t.type,
-        }));
-      return {
-        tabs,
-        count: tabs.length,
-        error: undefined,
-      };
-    });
+  async execute() {
+    const browser = await chromium.connectOverCDP(CDP_ENDPOINT);
+    try {
+      const contexts = browser.contexts();
+      let allPages = [];
+      for (const ctx of contexts) {
+        for (const p of ctx.pages()) {
+          allPages.push(p);
+        }
+      }
+      const httpPages = allPages.filter(p => p.url().startsWith('http://') || p.url().startsWith('https://'));
+      const otherPages = allPages.filter(p => !p.url().startsWith('http://') && !p.url().startsWith('https://'));
+      const ordered = [...httpPages, ...otherPages];
+      const tabs = await Promise.all(ordered.map(async (p, i) => ({
+        index: i,
+        url: p.url(),
+        title: await p.title().catch(() => ''),
+      })));
+      return { tabs };
+    } catch (e) {
+      return { error: e.message, tabs: [] };
+    } finally {
+      await browser.close().catch(() => {});
+    }
   },
 };
 
@@ -230,12 +216,12 @@ const listTabsTool = {
 // ===========================================================================
 const getElementRectTool = {
   name: 'chrome-eye.getElementRect',
-  description: 'Get the screen coordinates of an element on the page. Returns {x, y, width, height} for the matched element. Use this to locate clickable elements on a screenshot.',
+  description: 'Get the bounding rectangle (position and size) of an element on the page, identified by a CSS selector.',
   parameters: {
     type: 'object',
     properties: {
-      selector: { type: 'string', description: 'CSS selector for the element' },
       tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
+      selector: { type: 'string', description: 'CSS selector for the element' },
     },
     required: ['selector'],
     additionalProperties: false,
@@ -244,41 +230,32 @@ const getElementRectTool = {
     schema: {
       type: 'object',
       properties: {
-        x: { type: 'number', description: 'X coordinate (top-left)' },
-        y: { type: 'number', description: 'Y coordinate (top-left)' },
+        x: { type: 'number', description: 'X coordinate relative to viewport' },
+        y: { type: 'number', description: 'Y coordinate relative to viewport' },
         width: { type: 'number', description: 'Element width in pixels' },
         height: { type: 'number', description: 'Element height in pixels' },
-        tabId: { type: 'number', description: 'Tab index the element belongs to' },
-        found: { type: 'boolean', description: 'Whether the element was found' },
-        error: { type: 'string', description: 'Error message if not found' },
+        tabId: { type: 'number', description: 'Tab index used' },
+        url: { type: 'string', description: 'Page URL' },
+        error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: result.found
-        ? `Element found: (${result.x}, ${result.y}) ${result.width}x${result.height}px on tab ${result.tabId}`
-        : `Element not found: ${result.error || 'selector not found'}`,
+      text: result.error ? `Get element rect failed: ${result.error}` : `Element rect: ${result.width}x${result.height} at (${result.x}, ${result.y}) on tab ${result.tabId}`,
     }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(args.tabId, async ({ page }) => {
-      const r = await page.evaluate((selector) => {
-        const el = document.querySelector(selector);
-        if (!el) return { found: false };
-        const b = el.getBoundingClientRect();
-        return { found: true, x: b.x, y: b.y, width: b.width, height: b.height };
-      }, args.selector);
-      return {
-        x: r.x || 0,
-        y: r.y || 0,
-        width: r.width || 0,
-        height: r.height || 0,
-        tabId: args.tabId !== undefined ? args.tabId : 0,
-        found: r.found !== false,
-        error: r.found ? undefined : 'selector not found',
-      };
+  async execute({ tabId, selector }) {
+    return withPage(tabId, async ({ page }) => {
+      try {
+        const handle = await page.waitForSelector(selector, { timeout: 5000 });
+        if (!handle) throw new Error(`Element not found: ${selector}`);
+        const box = await handle.boundingBox();
+        if (!box) throw new Error(`Element has no bounding box: ${selector}`);
+        return { ...box, tabId: tabId ?? 0, url: page.url() };
+      } catch (e) {
+        return { error: e.message, tabId: tabId ?? 0, url: page.url() };
+      }
     });
   },
 };
@@ -288,12 +265,15 @@ const getElementRectTool = {
 // ===========================================================================
 const clickTool = {
   name: 'chrome-eye.click',
-  description: 'Click an element on the page by CSS selector. Use getElementRect or screenshot first to find the right selector.',
+  description: 'Click an element on the page identified by a CSS selector.',
   parameters: {
     type: 'object',
     properties: {
-      selector: { type: 'string', description: 'CSS selector for the element to click' },
       tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
+      selector: { type: 'string', description: 'CSS selector for the element to click' },
+      button: { type: 'string', enum: ['left', 'right', 'middle'], description: 'Mouse button (default: left)' },
+      clickCount: { type: 'number', description: 'Number of clicks (default: 1)' },
+      delay: { type: 'number', description: 'Delay between mousedown and mouseup in ms' },
     },
     required: ['selector'],
     additionalProperties: false,
@@ -302,42 +282,26 @@ const clickTool = {
     schema: {
       type: 'object',
       properties: {
-        matched: { type: 'boolean', description: 'Whether the element was found and clicked' },
-        selector: { type: 'string', description: 'Selector that was clicked' },
-        tabId: { type: 'number', description: 'Tab index' },
+        success: { type: 'boolean', description: 'Whether the click succeeded' },
+        tabId: { type: 'number', description: 'Tab index used' },
+        url: { type: 'string', description: 'Page URL' },
         error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: result.matched
-        ? `Clicked "${result.selector}" on tab ${result.tabId}`
-        : `Click failed: ${result.error || 'element not found'}`,
+      text: result.error ? `Click failed: ${result.error}` : `Clicked ${result.selector} on tab ${result.tabId}`,
     }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(args.tabId, async ({ page }) => {
-      let matched = false;
-      let error;
+  async execute({ tabId, selector, button = 'left', clickCount = 1, delay }) {
+    return withPage(tabId, async ({ page }) => {
       try {
-        const count = await page.locator(args.selector).count();
-        if (count > 0) {
-          await page.click(args.selector);
-          matched = true;
-        } else {
-          error = 'element not found';
-        }
-      } catch (err) {
-        error = err.message;
+        await page.click(selector, { button, clickCount, delay });
+        return { success: true, tabId: tabId ?? 0, url: page.url() };
+      } catch (e) {
+        return { success: false, error: e.message, tabId: tabId ?? 0, url: page.url() };
       }
-      return {
-        matched,
-        selector: args.selector,
-        tabId: args.tabId !== undefined ? args.tabId : 0,
-        error,
-      };
     });
   },
 };
@@ -347,14 +311,14 @@ const clickTool = {
 // ===========================================================================
 const typeTool = {
   name: 'chrome-eye.type',
-  description: 'Type text into an input or textarea element by CSS selector. Optionally clear the field first.',
+  description: 'Type text into an element on the page identified by a CSS selector.',
   parameters: {
     type: 'object',
     properties: {
+      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
       selector: { type: 'string', description: 'CSS selector for the input element' },
       text: { type: 'string', description: 'Text to type' },
-      clear: { type: 'boolean', description: 'Clear the field before typing (default true)' },
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
+      delay: { type: 'number', description: 'Delay between keystrokes in ms' },
     },
     required: ['selector', 'text'],
     additionalProperties: false,
@@ -363,58 +327,29 @@ const typeTool = {
     schema: {
       type: 'object',
       properties: {
-        matched: { type: 'boolean', description: 'Whether the element was found and typed into' },
-        tag: { type: 'string', description: 'HTML tag of the element' },
-        valueLen: { type: 'number', description: 'Length of value after typing' },
-        value: { type: 'string', description: 'The resulting value (first 200 chars)' },
-        tabId: { type: 'number', description: 'Tab index' },
+        success: { type: 'boolean', description: 'Whether typing succeeded' },
+        tabId: { type: 'number', description: 'Tab index used' },
+        url: { type: 'string', description: 'Page URL' },
         error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: result.matched
-        ? `Typed into <${result.tag}> (${result.valueLen} chars) on tab ${result.tabId}: "${result.value?.slice(0, 100)}${result.value && result.value.length > 100 ? '...' : ''}"`
-        : `Type failed: ${result.error || 'selector not found'}`,
+      text: result.error ? `Type failed: ${result.error}` : `Typed into ${result.selector} on tab ${result.tabId}`,
     }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(args.tabId, async ({ page }) => {
-      let matched = false;
-      let tag = '';
-      let valueLen = 0;
-      let value = '';
-      let error;
-
+  async execute({ tabId, selector, text, delay }) {
+    return withPage(tabId, async ({ page }) => {
       try {
-        const count = await page.locator(args.selector).count();
-        if (count > 0) {
-          const el = page.locator(args.selector).first();
-          tag = await el.evaluate(e => e.tagName);
-          if (args.clear !== false) {
-            await el.fill('');
-          }
-          await el.type(args.text);
-          valueLen = await el.evaluate(e => e.value.length);
-          value = await el.evaluate(e => e.value.slice(0, 200));
-          matched = true;
-        } else {
-          error = 'element not found';
+        await page.fill(selector, text, { noWaitAfter: true });
+        if (delay) {
+          await page.keyboard.type(text, { delay });
         }
-      } catch (err) {
-        error = err.message;
+        return { success: true, tabId: tabId ?? 0, url: page.url() };
+      } catch (e) {
+        return { success: false, error: e.message, tabId: tabId ?? 0, url: page.url() };
       }
-
-      return {
-        matched,
-        tag: tag || '',
-        valueLen,
-        value,
-        tabId: args.tabId !== undefined ? args.tabId : 0,
-        error,
-      };
     });
   },
 };
@@ -424,12 +359,13 @@ const typeTool = {
 // ===========================================================================
 const navigateTool = {
   name: 'chrome-eye.navigate',
-  description: 'Navigate the current (or specified) tab to a URL. Returns the from and to URLs. Use chrome-eye.screenshot after navigating to see the new page.',
+  description: 'Navigate the current (or specified) tab to a new URL.',
   parameters: {
     type: 'object',
     properties: {
-      url: { type: 'string', description: 'URL to navigate to (http:// or https://)' },
       tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
+      url: { type: 'string', description: 'URL to navigate to' },
+      waitUntil: { type: 'string', enum: ['load', 'domcontentloaded', 'networkidle'], description: 'Wait condition (default: load)' },
     },
     required: ['url'],
     additionalProperties: false,
@@ -438,40 +374,26 @@ const navigateTool = {
     schema: {
       type: 'object',
       properties: {
-        from: { type: 'string', description: 'Previous URL' },
-        to: { type: 'string', description: 'New URL' },
-        tabId: { type: 'number', description: 'Tab index' },
-        note: { type: 'string', description: 'Note about navigation state' },
-        error: { type: 'string', description: 'Error message' },
+        success: { type: 'boolean', description: 'Whether navigation succeeded' },
+        url: { type: 'string', description: 'Final URL after navigation' },
+        tabId: { type: 'number', description: 'Tab index used' },
+        error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: result.from
-        ? `Navigated tab ${result.tabId}: ${result.from} → ${result.to}`
-        : `Navigate failed: ${result.error || 'unknown error'}`,
+      text: result.error ? `Navigate failed: ${result.error}` : `Navigated to ${result.url} on tab ${result.tabId}`,
     }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(args.tabId, async ({ page }) => {
-      const from = page.url();
-      let note = '';
+  async execute({ tabId, url, waitUntil = 'load' }) {
+    return withPage(tabId, async ({ page }) => {
       try {
-        await page.goto(args.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-        note = 'loaded';
-      } catch (err) {
-        note = `navigation may have failed: ${err.message}`;
+        await page.goto(url, { waitUntil });
+        return { success: true, url: page.url(), tabId: tabId ?? 0 };
+      } catch (e) {
+        return { success: false, error: e.message, tabId: tabId ?? 0, url };
       }
-      const to = page.url();
-      return {
-        from,
-        to,
-        tabId: args.tabId !== undefined ? args.tabId : 0,
-        note,
-        error: undefined,
-      };
     });
   },
 };
@@ -481,11 +403,10 @@ const navigateTool = {
 // ===========================================================================
 const getPageTextTool = {
   name: 'chrome-eye.getPageText',
-  description: 'Extract visible text content from the current page. Normalizes whitespace and caps at maxChars. Use this when you need the page text but not a screenshot.',
+  description: 'Extract all visible text content from the current (or specified) tab.',
   parameters: {
     type: 'object',
     properties: {
-      maxChars: { type: 'number', description: 'Maximum characters to return (default 10000)' },
       tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     additionalProperties: false,
@@ -494,48 +415,26 @@ const getPageTextTool = {
     schema: {
       type: 'object',
       properties: {
-        text: { type: 'string', description: 'Visible page text' },
-        length: { type: 'number', description: 'Length of text returned' },
-        truncated: { type: 'boolean', description: 'Whether text was truncated' },
+        text: { type: 'string', description: 'Extracted text content' },
         url: { type: 'string', description: 'Page URL' },
-        title: { type: 'string', description: 'Page title' },
-        tabId: { type: 'number', description: 'Tab index' },
-        error: { type: 'string', description: 'Error message' },
+        tabId: { type: 'number', description: 'Tab index used' },
+        error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
     render: (_args, result) => [{
       type: 'text',
-      text: result.text
-        ? `Page text (${result.length} chars): ${result.text.slice(0, 2000)}${result.text.length > 2000 ? '\n...(more)' : ''}${result.truncated ? '\n*(truncated)*' : ''}`
-        : `getPageText failed: ${result.error || 'unknown error'}`,
+      text: result.error ? `Get page text failed: ${result.error}` : `Extracted ${result.text.length} chars from tab ${result.tabId} (${result.url})`,
     }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(args.tabId, async ({ page }) => {
-      const data = await page.evaluate(() => ({
-        text: document.body ? document.body.innerText : '',
-        url: window.location.href,
-        title: document.title,
-      }));
-
-      let text = data.text || '';
-      const maxChars = args.maxChars || 10000;
-      const truncated = text.length > maxChars;
-      if (truncated) {
-        text = text.slice(0, maxChars);
+  async execute({ tabId }) {
+    return withPage(tabId, async ({ page }) => {
+      try {
+        const text = await page.evaluate(() => document.body.innerText);
+        return { text, url: page.url(), tabId: tabId ?? 0 };
+      } catch (e) {
+        return { error: e.message, tabId: tabId ?? 0, url: page.url() };
       }
-
-      return {
-        text,
-        length: text.length,
-        truncated,
-        url: data.url,
-        title: data.title,
-        tabId: args.tabId !== undefined ? args.tabId : 0,
-        error: undefined,
-      };
     });
   },
 };
@@ -545,15 +444,10 @@ const getPageTextTool = {
 // ===========================================================================
 const getPageContextTool = {
   name: 'chrome-eye.getPageContext',
-  description: 'Extract structured context from the current (or specified) tab: headings, links, forms, tables, meta data, and visible text. This gives the model a rich understanding of the page similar to Gemini\'s page reading. Use chrome-eye.listTabs to find tab IDs.',
+  description: 'Get a structured summary of the page context including URL, title, meta description, headings, and interactive elements.',
   parameters: {
     type: 'object',
     properties: {
-      maxChars: { type: 'number', description: 'Maximum characters of visible text (default 50000)' },
-      maxLinks: { type: 'number', description: 'Maximum links to return (default 50)' },
-      maxHeadings: { type: 'number', description: 'Maximum headings to return (default 30)' },
-      maxForms: { type: 'number', description: 'Maximum forms to return (default 10)' },
-      maxTables: { type: 'number', description: 'Maximum tables to return (default 5)' },
       tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
     },
     additionalProperties: false,
@@ -562,147 +456,55 @@ const getPageContextTool = {
     schema: {
       type: 'object',
       properties: {
-        context: { type: 'object', description: 'Structured page context with headings, links, forms, tables, meta, and text' },
         url: { type: 'string', description: 'Page URL' },
         title: { type: 'string', description: 'Page title' },
-        tabId: { type: 'number', description: 'Tab index' },
-        error: { type: 'string', description: 'Error message' },
+        description: { type: 'string', description: 'Meta description' },
+        headings: {
+          type: 'array',
+          items: { type: 'object', properties: { level: { type: 'number' }, text: { type: 'string' } } },
+        },
+        links: { type: 'number', description: 'Number of links' },
+        buttons: { type: 'number', description: 'Number of buttons' },
+        inputs: { type: 'number', description: 'Number of input fields' },
+        forms: { type: 'number', description: 'Number of forms' },
+        tabId: { type: 'number', description: 'Tab index used' },
+        error: { type: 'string', description: 'Error message if failed' },
       },
       additionalProperties: false,
     },
-    render: (_args, result) => {
-      if (result.error) return [{ type: 'text', text: `getPageContext failed: ${result.error}` }];
-      const c = result.context || {};
-      const parts = [];
-      if (result.title) parts.push(`**${result.title}**`);
-      if (result.url) parts.push(`URL: ${result.url}`);
-      if (c.headings?.length) {
-        parts.push('\n## Headings:');
-        c.headings.forEach(h => parts.push(`  ${'  '.repeat(h.level - 1)}- ${h.text}`));
-      }
-      if (c.links?.length) {
-        parts.push(`\n## Links (${c.links.length}):`);
-        c.links.forEach(l => parts.push(`  - [${l.text}](${l.url})`));
-      }
-      if (c.forms?.length) {
-        parts.push(`\n## Forms (${c.forms.length}):`);
-        c.forms.forEach(f => {
-          parts.push(`  - Form: ${f.action || '(no action)'} [${f.method}]`);
-          f.fields.forEach(fi => parts.push(`    - <${fi.tag}> name="${fi.name}" type="${fi.type}"${fi.required ? ' required' : ''}${fi.placeholder ? ` placeholder="${fi.placeholder}"` : ''}`));
-        });
-      }
-      if (c.tables?.length) {
-        parts.push(`\n## Tables (${c.tables.length}):`);
-        c.tables.forEach((t, i) => {
-          parts.push(`  - Table ${i + 1}: ${t.totalRows} rows x ${t.totalCols} cols`);
-          if (t.headers.length) parts.push(`    Headers: ${t.headers.join(', ')}`);
-        });
-      }
-      if (c.text) {
-        parts.push(`\n## Text:\n${c.text.slice(0, 2000)}${c.text.length > 2000 ? '\n...' : ''}`);
-      }
-      return [{ type: 'text', text: parts.join('\n') }];
-    },
+    render: (_args, result) => [{
+      type: 'text',
+      text: result.error ? `Get page context failed: ${result.error}` : `Page context for tab ${result.tabId} (${result.url}): ${result.title}, ${result.headings?.length || 0} headings, ${result.links} links, ${result.buttons} buttons, ${result.inputs} inputs`,
+    }],
   },
-  isConcurrencySafe: () => false,
-  async execute(args) {
-    return withPage(args.tabId, async ({ page }) => {
-      const context = await page.evaluate(({ maxChars, maxLinks, maxHeadings, maxForms, maxTables }) => {
-        const body = document.body;
-        const getText = () => body ? body.innerText : '';
-
-        // Headings
-        const headings = [];
-        for (let level = 1; level <= 6; level++) {
-          const els = document.querySelectorAll(`h${level}`);
-          els.forEach(el => {
-            const t = el.textContent.trim();
-            if (t) headings.push({ level, text: t });
-          });
-        }
-
-        // Links
-        const links = [];
-        document.querySelectorAll('a[href]').forEach(a => {
-          const t = a.textContent.trim();
-          const u = a.href;
-          if (t || u) links.push({ text: t, url: u });
+  async execute({ tabId }) {
+    return withPage(tabId, async ({ page }) => {
+      try {
+        const context = await page.evaluate(() => {
+          const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6')).map(h => ({
+            level: parseInt(h.tagName[1]),
+            text: h.innerText.trim(),
+          }));
+          return {
+            url: window.location.href,
+            title: document.title,
+            description: document.querySelector('meta[name="description"]')?.getAttribute('content') || '',
+            headings,
+            links: document.querySelectorAll('a[href]').length,
+            buttons: document.querySelectorAll('button').length,
+            inputs: document.querySelectorAll('input,textarea,select').length,
+            forms: document.querySelectorAll('form').length,
+          };
         });
-
-        // Meta
-        const meta = {};
-        document.querySelectorAll('meta').forEach(m => {
-          const name = m.getAttribute('name') || m.getAttribute('property');
-          const content = m.getAttribute('content');
-          if (name && content) meta[name] = content;
-        });
-
-        // Forms
-        const forms = [];
-        document.querySelectorAll('form').forEach(f => {
-          const fields = [];
-          f.querySelectorAll('input, textarea, select').forEach(fi => {
-            fields.push({
-              tag: fi.tagName.toLowerCase(),
-              name: fi.name || '',
-              type: fi.type || '',
-              required: fi.required,
-              placeholder: fi.placeholder || '',
-            });
-          });
-          forms.push({
-            action: f.action || '',
-            method: f.method || 'GET',
-            fields,
-          });
-        });
-
-        // Tables
-        const tables = [];
-        document.querySelectorAll('table').forEach(t => {
-          const rows = t.querySelectorAll('tr');
-          let totalCols = 0;
-          rows.forEach(r => {
-            const cols = r.querySelectorAll('th, td');
-            if (cols.length > totalCols) totalCols = cols.length;
-          });
-          const headers = [];
-          const headerRow = t.querySelector('tr');
-          if (headerRow) {
-            headerRow.querySelectorAll('th').forEach(h => headers.push(h.textContent.trim()));
-          }
-          tables.push({
-            totalRows: rows.length,
-            totalCols,
-            headers,
-          });
-        });
-
-        return {
-          headings: headings.slice(0, maxHeadings),
-          links: links.slice(0, maxLinks),
-          meta,
-          forms: forms.slice(0, maxForms),
-          tables: tables.slice(0, maxTables),
-          text: getText().slice(0, maxChars),
-        };
-      }, { maxChars: args.maxChars || 50000, maxLinks: args.maxLinks || 50, maxHeadings: args.maxHeadings || 30, maxForms: args.maxForms || 10, maxTables: args.maxTables || 5 });
-
-      return {
-        context,
-        url: page.url(),
-        title: page.title() || '',
-        tabId: args.tabId !== undefined ? args.tabId : 0,
-        error: undefined,
-      };
+        return { ...context, tabId: tabId ?? 0 };
+      } catch (e) {
+        return { error: e.message, tabId: tabId ?? 0, url: page.url() };
+      }
     });
   },
 };
 
-// ===========================================================================
-// Plugin registration
-// ===========================================================================
-const TOOLS = [
+const allTools = [
   screenshotTool,
   readPageTool,
   listTabsTool,
@@ -714,21 +516,19 @@ const TOOLS = [
   getPageContextTool,
 ];
 
-export default class ChromeEyeToolsPlugin {
-  constructor(ctx) {
-    this.ctx = ctx;
-    this.tools = TOOLS;
-  }
+export default class ChromeEyeToolsPlugin extends Service {
+  static Config = z.object({}).default({});
+  static inject = ['tools'];
 
-  async setup() {
-    for (const tool of this.tools) {
-      this.ctx.mintTool(tool);
+  constructor(ctx, config) {
+    super(ctx, 'chrome-eye-tools');
+    console.error('[chrome-eye-tools] constructor called');
+    
+    // Register all tools
+    console.error('[chrome-eye-tools] registering 9 tools');
+    for (const tool of allTools) {
+      ctx.tools.register(defineTool(tool));
     }
-  }
-
-  async teardown() {
-    for (const tool of this.tools) {
-      this.ctx.unmintTool?.(tool.name);
-    }
+    console.error('[chrome-eye-tools] all 9 tools registered');
   }
 }

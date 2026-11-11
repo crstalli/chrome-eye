@@ -97,8 +97,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { request as httpRequest } from 'node:http';
-import wsPkg from 'ws';
-const { WebSocket: WSClient, WebSocketServer: WSServer } = wsPkg;
+import { WebSocket as WSClient, WebSocketServer as WSServer } from 'ws';
 import { DatabaseSync as SQLiteDB } from 'node:sqlite';
 
 // Both endpoints are configurable via env so the stack can attach to the
