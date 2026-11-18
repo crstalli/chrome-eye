@@ -43,9 +43,9 @@ const screenshotTool = defineTool({
   name: 'chrome-eye.screenshot',
   description: 'Capture a screenshot of the current (or specified) tab. Returns a base64-encoded PNG image. Use this to see what a page looks like before acting on it.',
   parameters: z.object({
-    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    tabId: z.natural().optional().describe('Tab index (defaults to first usable page)'),
     fullPage: z.boolean().optional().describe('Capture the full page, not just the viewport (default false)'),
-    quality: z.number().int().min(0).max(100).optional().describe('JPEG quality 0-100 (only if format is jpeg)'),
+    quality: z.natural().max(100).optional().describe('JPEG quality 0-100 (only if format is jpeg)'),
   }),
   output: {
     schema: z.object({
@@ -94,7 +94,7 @@ const readPageTool = defineTool({
   name: 'chrome-eye.readPage',
   description: 'Read the full HTML content of the current (or specified) tab. Returns the page HTML as a string.',
   parameters: z.object({
-    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    tabId: z.natural().optional().describe('Tab index (defaults to first usable page)'),
   }),
   output: {
     schema: z.object({
@@ -175,7 +175,7 @@ const getElementRectTool = defineTool({
   name: 'chrome-eye.getElementRect',
   description: 'Get the bounding rectangle (position and size) of an element on the page, identified by a CSS selector.',
   parameters: z.object({
-    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    tabId: z.natural().optional().describe('Tab index (defaults to first usable page)'),
     selector: z.string().describe('CSS selector for the element'),
   }),
   output: {
@@ -215,11 +215,11 @@ const clickTool = defineTool({
   name: 'chrome-eye.click',
   description: 'Click an element on the page identified by a CSS selector.',
   parameters: z.object({
-    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    tabId: z.natural().optional().describe('Tab index (defaults to first usable page)'),
     selector: z.string().describe('CSS selector for the element to click'),
     button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default: left)'),
-    clickCount: z.number().int().positive().optional().describe('Number of clicks (default: 1)'),
-    delay: z.number().int().nonnegative().optional().describe('Delay between mousedown and mouseup in ms'),
+    clickCount: z.natural().min(1).optional().describe('Number of clicks (default: 1)'),
+    delay: z.natural().optional().describe('Delay between mousedown and mouseup in ms'),
   }),
   output: {
     schema: z.object({
@@ -252,10 +252,10 @@ const typeTool = defineTool({
   name: 'chrome-eye.type',
   description: 'Type text into an element on the page identified by a CSS selector.',
   parameters: z.object({
-    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    tabId: z.natural().optional().describe('Tab index (defaults to first usable page)'),
     selector: z.string().describe('CSS selector for the input element'),
     text: z.string().describe('Text to type'),
-    delay: z.number().int().nonnegative().optional().describe('Delay between keystrokes in ms'),
+    delay: z.natural().optional().describe('Delay between keystrokes in ms'),
   }),
   output: {
     schema: z.object({
@@ -291,7 +291,7 @@ const navigateTool = defineTool({
   name: 'chrome-eye.navigate',
   description: 'Navigate the current (or specified) tab to a new URL.',
   parameters: z.object({
-    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    tabId: z.natural().optional().describe('Tab index (defaults to first usable page)'),
     url: z.string().describe('URL to navigate to'),
     waitUntil: z.enum(['load', 'domcontentloaded', 'networkidle']).optional().describe('Wait condition (default: load)'),
   }),
@@ -326,7 +326,7 @@ const getPageTextTool = defineTool({
   name: 'chrome-eye.getPageText',
   description: 'Extract all visible text content from the current (or specified) tab.',
   parameters: z.object({
-    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    tabId: z.natural().optional().describe('Tab index (defaults to first usable page)'),
   }),
   output: {
     schema: z.object({
@@ -359,7 +359,7 @@ const getPageContextTool = defineTool({
   name: 'chrome-eye.getPageContext',
   description: 'Get a structured summary of the page context including URL, title, meta description, headings, and interactive elements.',
   parameters: z.object({
-    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    tabId: z.natural().optional().describe('Tab index (defaults to first usable page)'),
   }),
   output: {
     schema: z.object({
