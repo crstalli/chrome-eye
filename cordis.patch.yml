@@ -1,13 +1,12 @@
 # chrome-eye bundle — always active when installed via `dsh plugin add`.
-# Tools are always loaded. The bridge is included by default;
-# profile cordis.patch.yml can override config (port).
+# Both plugins use RELATIVE paths (anchored beside this patch file, i.e.
+# the bundle's own directory), so they work on any machine after install.
 #
-# NOTE: guiPort defaults to 3080. Profiles MUST override via their own
-# cordis.patch.yml config block to avoid conflicts with the web profile.
+# guiPort defaults to 3080, bridge port to 3081. Profiles can override
+# via their own cordis.patch.yml config block.
 
-# Chrome Eye model-facing tools: screenshot, readPage, listTabs, getElementRect,
-# autoFormFill, click, type, navigate, getPageText.
 - insert:
+    - id: chrome-eye-tools
+      name: './plugins/chrome-eye-tools/index.js'
     - id: chrome-eye-bridge
-      name: '/mnt/f/ai/chrome-eye/plugins/chrome-eye-bridge/index.js'
-
+      name: './plugins/chrome-eye-bridge/index.js'
