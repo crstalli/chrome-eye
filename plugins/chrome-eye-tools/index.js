@@ -4,7 +4,6 @@
 // tabId is a 0-based index into the list of usable pages (http/https first).
 // ===========================================================================
 import { chromium } from 'playwright';
-
 import { Service } from "@deepseek-ai/cordis";
 import z from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
@@ -12,11 +11,9 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 const CDP_ENDPOINT = 'http://127.0.0.1:9223';
 
 function mintId() {
-  return `ce-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+  return Math.random().toString(36).slice(2, 10);
 }
 
-// Connect to Chrome via CDP, locate the target page, create a CDP session,
-// run the provided callback, then close the CDP connection (does not kill Chrome).
 async function withPage(tabId, fn) {
   const browser = await chromium.connectOverCDP(CDP_ENDPOINT);
   try {
@@ -27,22 +24,13 @@ async function withPage(tabId, fn) {
         allPages.push(p);
       }
     }
-    // Order: http/https pages first, then everything else
     const httpPages = allPages.filter(p => p.url().startsWith('http://') || p.url().startsWith('https://'));
     const otherPages = allPages.filter(p => !p.url().startsWith('http://') && !p.url().startsWith('https://'));
     const ordered = [...httpPages, ...otherPages];
-
-    const index = tabId !== undefined ? Number(tabId) : 0;
-    if (index < 0 || index >= ordered.length) {
-      throw new Error(`No page at tab index ${index} (${ordered.length} pages available)`);
-    }
-    const page = ordered[index];
-    const cdpSession = await page.context().newCDPSession(page);
-    try {
-      return await fn({ page, cdpSession });
-    } finally {
-      await cdpSession.detach().catch(() => {});
-    }
+    const idx = typeof tabId === 'number' && tabId >= 0 && tabId < ordered.length ? tabId : 0;
+    const page = ordered[idx];
+    if (!page) throw new Error('no usable page found');
+    return await fn({ page });
   } finally {
     await browser.close().catch(() => {});
   }
@@ -51,32 +39,24 @@ async function withPage(tabId, fn) {
 // ===========================================================================
 // chrome-eye.screenshot
 // ===========================================================================
-const screenshotTool = {
+const screenshotTool = defineTool({
   name: 'chrome-eye.screenshot',
   description: 'Capture a screenshot of the current (or specified) tab. Returns a base64-encoded PNG image. Use this to see what a page looks like before acting on it.',
-  parameters: {
-    type: 'object',
-    properties: {
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
-      fullPage: { type: 'boolean', description: 'Capture the full page, not just the viewport (default false)' },
-      quality: { type: 'number', description: 'JPEG quality 0-100 (only if format is jpeg)' },
-    },
-    additionalProperties: false,
-  },
+  parameters: z.object({
+    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    fullPage: z.boolean().optional().describe('Capture the full page, not just the viewport (default false)'),
+    quality: z.number().int().min(0).max(100).optional().describe('JPEG quality 0-100 (only if format is jpeg)'),
+  }),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        data: { type: 'string', description: 'Base64-encoded image data' },
-        mimeType: { type: 'string', description: 'Image MIME type (image/png or image/jpeg)' },
-        width: { type: 'number', description: 'Screenshot width in pixels' },
-        height: { type: 'number', description: 'Screenshot height in pixels' },
-        tabId: { type: 'number', description: 'Tab index captured' },
-        url: { type: 'string', description: 'Page URL' },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      data: z.string().describe('Base64-encoded image data'),
+      mimeType: z.string().describe('Image MIME type (image/png or image/jpeg)'),
+      width: z.number().describe('Screenshot width in pixels'),
+      height: z.number().describe('Screenshot height in pixels'),
+      tabId: z.number().describe('Tab index captured'),
+      url: z.string().describe('Page URL'),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
       text: result.error
@@ -105,32 +85,24 @@ const screenshotTool = {
       }
     });
   },
-};
+});
 
 // ===========================================================================
 // chrome-eye.readPage
 // ===========================================================================
-const readPageTool = {
+const readPageTool = defineTool({
   name: 'chrome-eye.readPage',
   description: 'Read the full HTML content of the current (or specified) tab. Returns the page HTML as a string.',
-  parameters: {
-    type: 'object',
-    properties: {
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
-    },
-    additionalProperties: false,
-  },
+  parameters: z.object({
+    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+  }),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        html: { type: 'string', description: 'Full page HTML' },
-        url: { type: 'string', description: 'Page URL' },
-        tabId: { type: 'number', description: 'Tab index read' },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      html: z.string().describe('Full page HTML'),
+      url: z.string().describe('Page URL'),
+      tabId: z.number().describe('Tab index read'),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
       text: result.error ? `Read page failed: ${result.error}` : `Page HTML read (${result.html.length} chars) from tab ${result.tabId} (${result.url})`,
@@ -146,39 +118,24 @@ const readPageTool = {
       }
     });
   },
-};
+});
 
 // ===========================================================================
 // chrome-eye.listTabs
 // ===========================================================================
-const listTabsTool = {
+const listTabsTool = defineTool({
   name: 'chrome-eye.listTabs',
   description: 'List all open tabs/pages in the connected Chrome instance. Returns an array of tab info with index, URL, and title.',
-  parameters: {
-    type: 'object',
-    properties: {},
-    additionalProperties: false,
-  },
+  parameters: z.object({}),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        tabs: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              index: { type: 'number', description: 'Tab index' },
-              url: { type: 'string', description: 'Page URL' },
-              title: { type: 'string', description: 'Page title' },
-            },
-            additionalProperties: false,
-          },
-        },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      tabs: z.array(z.object({
+        index: z.number().describe('Tab index'),
+        url: z.string().describe('Page URL'),
+        title: z.string().describe('Page title'),
+      })),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
       text: result.error ? `List tabs failed: ${result.error}` : `Found ${result.tabs.length} tabs`,
@@ -209,37 +166,28 @@ const listTabsTool = {
       await browser.close().catch(() => {});
     }
   },
-};
+});
 
 // ===========================================================================
 // chrome-eye.getElementRect
 // ===========================================================================
-const getElementRectTool = {
+const getElementRectTool = defineTool({
   name: 'chrome-eye.getElementRect',
   description: 'Get the bounding rectangle (position and size) of an element on the page, identified by a CSS selector.',
-  parameters: {
-    type: 'object',
-    properties: {
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
-      selector: { type: 'string', description: 'CSS selector for the element' },
-    },
-    required: ['selector'],
-    additionalProperties: false,
-  },
+  parameters: z.object({
+    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    selector: z.string().describe('CSS selector for the element'),
+  }),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        x: { type: 'number', description: 'X coordinate relative to viewport' },
-        y: { type: 'number', description: 'Y coordinate relative to viewport' },
-        width: { type: 'number', description: 'Element width in pixels' },
-        height: { type: 'number', description: 'Element height in pixels' },
-        tabId: { type: 'number', description: 'Tab index used' },
-        url: { type: 'string', description: 'Page URL' },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      x: z.number().describe('X coordinate relative to viewport'),
+      y: z.number().describe('Y coordinate relative to viewport'),
+      width: z.number().describe('Element width in pixels'),
+      height: z.number().describe('Element height in pixels'),
+      tabId: z.number().describe('Tab index used'),
+      url: z.string().describe('Page URL'),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
       text: result.error ? `Get element rect failed: ${result.error}` : `Element rect: ${result.width}x${result.height} at (${result.x}, ${result.y}) on tab ${result.tabId}`,
@@ -258,40 +206,31 @@ const getElementRectTool = {
       }
     });
   },
-};
+});
 
 // ===========================================================================
 // chrome-eye.click
 // ===========================================================================
-const clickTool = {
+const clickTool = defineTool({
   name: 'chrome-eye.click',
   description: 'Click an element on the page identified by a CSS selector.',
-  parameters: {
-    type: 'object',
-    properties: {
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
-      selector: { type: 'string', description: 'CSS selector for the element to click' },
-      button: { type: 'string', enum: ['left', 'right', 'middle'], description: 'Mouse button (default: left)' },
-      clickCount: { type: 'number', description: 'Number of clicks (default: 1)' },
-      delay: { type: 'number', description: 'Delay between mousedown and mouseup in ms' },
-    },
-    required: ['selector'],
-    additionalProperties: false,
-  },
+  parameters: z.object({
+    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    selector: z.string().describe('CSS selector for the element to click'),
+    button: z.enum(['left', 'right', 'middle']).optional().describe('Mouse button (default: left)'),
+    clickCount: z.number().int().positive().optional().describe('Number of clicks (default: 1)'),
+    delay: z.number().int().nonnegative().optional().describe('Delay between mousedown and mouseup in ms'),
+  }),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean', description: 'Whether the click succeeded' },
-        tabId: { type: 'number', description: 'Tab index used' },
-        url: { type: 'string', description: 'Page URL' },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      success: z.boolean().describe('Whether the click succeeded'),
+      tabId: z.number().describe('Tab index used'),
+      url: z.string().describe('Page URL'),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
-      text: result.error ? `Click failed: ${result.error}` : `Clicked ${result.selector} on tab ${result.tabId}`,
+      text: result.error ? `Click failed: ${result.error}` : `Clicked on tab ${result.tabId}`,
     }],
   },
   async execute({ tabId, selector, button = 'left', clickCount = 1, delay }) {
@@ -304,39 +243,30 @@ const clickTool = {
       }
     });
   },
-};
+});
 
 // ===========================================================================
 // chrome-eye.type
 // ===========================================================================
-const typeTool = {
+const typeTool = defineTool({
   name: 'chrome-eye.type',
   description: 'Type text into an element on the page identified by a CSS selector.',
-  parameters: {
-    type: 'object',
-    properties: {
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
-      selector: { type: 'string', description: 'CSS selector for the input element' },
-      text: { type: 'string', description: 'Text to type' },
-      delay: { type: 'number', description: 'Delay between keystrokes in ms' },
-    },
-    required: ['selector', 'text'],
-    additionalProperties: false,
-  },
+  parameters: z.object({
+    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    selector: z.string().describe('CSS selector for the input element'),
+    text: z.string().describe('Text to type'),
+    delay: z.number().int().nonnegative().optional().describe('Delay between keystrokes in ms'),
+  }),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean', description: 'Whether typing succeeded' },
-        tabId: { type: 'number', description: 'Tab index used' },
-        url: { type: 'string', description: 'Page URL' },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      success: z.boolean().describe('Whether typing succeeded'),
+      tabId: z.number().describe('Tab index used'),
+      url: z.string().describe('Page URL'),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
-      text: result.error ? `Type failed: ${result.error}` : `Typed into ${result.selector} on tab ${result.tabId}`,
+      text: result.error ? `Type failed: ${result.error}` : `Typed into element on tab ${result.tabId}`,
     }],
   },
   async execute({ tabId, selector, text, delay }) {
@@ -352,35 +282,26 @@ const typeTool = {
       }
     });
   },
-};
+});
 
 // ===========================================================================
 // chrome-eye.navigate
 // ===========================================================================
-const navigateTool = {
+const navigateTool = defineTool({
   name: 'chrome-eye.navigate',
   description: 'Navigate the current (or specified) tab to a new URL.',
-  parameters: {
-    type: 'object',
-    properties: {
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
-      url: { type: 'string', description: 'URL to navigate to' },
-      waitUntil: { type: 'string', enum: ['load', 'domcontentloaded', 'networkidle'], description: 'Wait condition (default: load)' },
-    },
-    required: ['url'],
-    additionalProperties: false,
-  },
+  parameters: z.object({
+    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+    url: z.string().describe('URL to navigate to'),
+    waitUntil: z.enum(['load', 'domcontentloaded', 'networkidle']).optional().describe('Wait condition (default: load)'),
+  }),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean', description: 'Whether navigation succeeded' },
-        url: { type: 'string', description: 'Final URL after navigation' },
-        tabId: { type: 'number', description: 'Tab index used' },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      success: z.boolean().describe('Whether navigation succeeded'),
+      url: z.string().describe('Final URL after navigation'),
+      tabId: z.number().describe('Tab index used'),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
       text: result.error ? `Navigate failed: ${result.error}` : `Navigated to ${result.url} on tab ${result.tabId}`,
@@ -396,32 +317,24 @@ const navigateTool = {
       }
     });
   },
-};
+});
 
 // ===========================================================================
 // chrome-eye.getPageText
 // ===========================================================================
-const getPageTextTool = {
+const getPageTextTool = defineTool({
   name: 'chrome-eye.getPageText',
   description: 'Extract all visible text content from the current (or specified) tab.',
-  parameters: {
-    type: 'object',
-    properties: {
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
-    },
-    additionalProperties: false,
-  },
+  parameters: z.object({
+    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+  }),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        text: { type: 'string', description: 'Extracted text content' },
-        url: { type: 'string', description: 'Page URL' },
-        tabId: { type: 'number', description: 'Tab index used' },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      text: z.string().describe('Extracted text content'),
+      url: z.string().describe('Page URL'),
+      tabId: z.number().describe('Tab index used'),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
       text: result.error ? `Get page text failed: ${result.error}` : `Extracted ${result.text.length} chars from tab ${result.tabId} (${result.url})`,
@@ -437,41 +350,33 @@ const getPageTextTool = {
       }
     });
   },
-};
+});
 
 // ===========================================================================
 // chrome-eye.getPageContext
 // ===========================================================================
-const getPageContextTool = {
+const getPageContextTool = defineTool({
   name: 'chrome-eye.getPageContext',
   description: 'Get a structured summary of the page context including URL, title, meta description, headings, and interactive elements.',
-  parameters: {
-    type: 'object',
-    properties: {
-      tabId: { type: 'number', description: 'Tab index (defaults to first usable page)' },
-    },
-    additionalProperties: false,
-  },
+  parameters: z.object({
+    tabId: z.number().int().nonnegative().optional().describe('Tab index (defaults to first usable page)'),
+  }),
   output: {
-    schema: {
-      type: 'object',
-      properties: {
-        url: { type: 'string', description: 'Page URL' },
-        title: { type: 'string', description: 'Page title' },
-        description: { type: 'string', description: 'Meta description' },
-        headings: {
-          type: 'array',
-          items: { type: 'object', properties: { level: { type: 'number' }, text: { type: 'string' } } },
-        },
-        links: { type: 'number', description: 'Number of links' },
-        buttons: { type: 'number', description: 'Number of buttons' },
-        inputs: { type: 'number', description: 'Number of input fields' },
-        forms: { type: 'number', description: 'Number of forms' },
-        tabId: { type: 'number', description: 'Tab index used' },
-        error: { type: 'string', description: 'Error message if failed' },
-      },
-      additionalProperties: false,
-    },
+    schema: z.object({
+      url: z.string().describe('Page URL'),
+      title: z.string().describe('Page title'),
+      description: z.string().describe('Meta description'),
+      headings: z.array(z.object({
+        level: z.number(),
+        text: z.string(),
+      })),
+      links: z.number().describe('Number of links'),
+      buttons: z.number().describe('Number of buttons'),
+      inputs: z.number().describe('Number of input fields'),
+      forms: z.number().describe('Number of forms'),
+      tabId: z.number().describe('Tab index used'),
+      error: z.string().optional().describe('Error message if failed'),
+    }),
     render: (_args, result) => [{
       type: 'text',
       text: result.error ? `Get page context failed: ${result.error}` : `Page context for tab ${result.tabId} (${result.url}): ${result.title}, ${result.headings?.length || 0} headings, ${result.links} links, ${result.buttons} buttons, ${result.inputs} inputs`,
@@ -502,7 +407,7 @@ const getPageContextTool = {
       }
     });
   },
-};
+});
 
 const allTools = [
   screenshotTool,
@@ -527,8 +432,8 @@ export default class ChromeEyeToolsPlugin extends Service {
     // Register all tools
     console.error('[chrome-eye-tools] registering 9 tools');
     for (const tool of allTools) {
-      ctx.tools.register(defineTool(tool));
+      ctx.tools.register(tool);
     }
-    console.error('[chrome-eye-tools] all 9 tools registered');
+    console.error('[chrome-eye-tools] all tools registered');
   }
 }

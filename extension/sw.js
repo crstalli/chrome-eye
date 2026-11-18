@@ -388,7 +388,7 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   var type = message.type;
 
   // Panel staging messages
-  if (type === 'chrome-eye:list-tabs') {
+  if (type === 'chrome-eye:list-tabs') { console.log("[chrome-eye SW] list-tabs received");
     listTabsHandler().then(sendResponse);
     return true;
   }

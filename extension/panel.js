@@ -562,6 +562,7 @@ function discoverBridgeUrl() {
   // token-cited) — this code carries no colors (Task C rule).
   // ------------------------------------------------------------------
 
+  console.log("[chrome-eye] About to query DOM elements");
   var tsBtn = document.getElementById('ts-btn');
   var tsChev = document.getElementById('ts-chev'); // Task J4 — row chevron
   var tsStageRow = document.getElementById('stage-row'); // Task J4 — the toggle row
@@ -574,6 +575,8 @@ function discoverBridgeUrl() {
   var tsListCount = 0; // Task J5 — rows in the last list-tabs snapshot
   var tsSavedTimer = null; // Task J5 — brief "Saved N page(s)" reversion
 
+  console.log("[chrome-eye] DOM elements:", {tsBtn:!!tsBtn, tsChev:!!tsChev, tsStageRow:!!tsStageRow, tsAdd:!!tsAdd, tsDd:!!tsDd, tsDdBody:!!tsDdBody});
+  console.log("[chrome-eye] DOM elements queried successfully");
   function tsStagedMap() {
     var m = {};
     for (var i = 0; i < tsStaged.length; i++) m[String(tsStaged[i].id)] = true;
@@ -689,6 +692,7 @@ function discoverBridgeUrl() {
 
   function tsOpenDd() {
     tsDdOpen = true;
+  console.log("[chrome-eye] tsOpenDd called, tsDd:", !!tsDd, "tsDdBody:", !!tsDdBody);
     tsDd.removeAttribute('hidden');
     tsBtn.setAttribute('aria-expanded', 'true');
     if (tsChev) tsChev.setAttribute('aria-expanded', 'true');
@@ -727,8 +731,8 @@ function discoverBridgeUrl() {
     // state). Task J5: the header holds ONLY the label + "(N)" + chevron
     // (the chips and the Add button moved out), so every click on it
     // toggles.
-    if (tsStageRow) {
-      tsStageRow.addEventListener('click', function () {
+    if (tsStageRow) { console.log("[chrome-eye] tsStageRow click handler attached");
+      tsStageRow.addEventListener('click', function () { console.log("[chrome-eye] tsStageRow clicked, tsDdOpen:", tsDdOpen);
         if (tsDdOpen) tsCloseDd(); else tsOpenDd();
       });
     }
