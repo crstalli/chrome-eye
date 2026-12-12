@@ -506,13 +506,19 @@ function discoverBridgeUrl() {
     // (e.g. panel.js re-evaluated after an extension reload) — kick off
     // one round now. (document is same-origin here: the extension's
     // host_permissions cover :3081, so the cross-check is allowed.)
-    if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
-    try {
-      if (dshIframe.contentWindow && dshIframe.contentWindow.document &&
-          dshIframe.contentWindow.document.readyState === 'complete') {
-        iframeLoaded();
-      }
-    } catch (e) { /* not navigated yet — the 'load' listener covers it */ }
+    // NOTE: do NOT `return` here when BRIDGE_URL is not yet resolved —
+    // discoverBridgeUrl() is async, so BRIDGE_URL is always null on this
+    // first synchronous pass, and an early return would skip ALL of the
+    // wiring below (Add-tabs dropdown, seed listener, workspace tree).
+    // Only the "kick off one round now" probe needs the URL.
+    if (BRIDGE_URL) {
+      try {
+        if (dshIframe.contentWindow && dshIframe.contentWindow.document &&
+            dshIframe.contentWindow.document.readyState === 'complete') {
+          iframeLoaded();
+        }
+      } catch (e) { /* not navigated yet — the 'load' listener covers it */ }
+    }
   }
   window.addEventListener('message', onSeedResult);
 
@@ -827,7 +833,9 @@ function discoverBridgeUrl() {
   // null result covers "no response").
   function swRequest(type, extra) {
     return new Promise(function (resolve) {
-      if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
+      // No BRIDGE_URL gate: chrome.runtime.sendMessage talks to the SW
+      // directly and does not need the bridge. Gating on it left the
+      // promise pending forever while discovery was still in flight.
     try {
         var msg = { type: type };
         if (extra) {
@@ -847,7 +855,8 @@ function discoverBridgeUrl() {
 
   function findGuiTabId() {
     return new Promise(function (resolve) {
-      if (!BRIDGE_URL) { console.log('[chrome-eye] probeConn: BRIDGE_URL not ready, skipping'); return; }
+      // No BRIDGE_URL gate: chrome.tabs.query is bridge-independent; the
+      // old gate left the promise pending forever while discovery ran.
     try {
         chrome.tabs.query({ url: 'http://127.0.0.1:3080/*' }, function (tabs) {
           void chrome.runtime.lastError;
