@@ -4,16 +4,15 @@
 
 - Goal: Scope chrome-eye browser control to a per-session "selected tab": the side panel auto-selects the current tab on open, the :3081 bridge rejects sessions with no tab in context and only allows operations on the selected tab, and chrome-eye.* tools run over the Chrome-144 consent-mode CDP WebSocket on that tab only (audit + nav allowlist). Verified on throwaway instances, then released to GitHub with a version bump.
 - Selected root: ce-scope
-- Next node: ce-scope.release
-- Last checkpoint tag: none
-- Updated: 2026-12-14T18:30:00-05:00
+- Next node: ce-scope.ext
+- Last checkpoint tag: ckpt/chrome-eye-tab-scope-1
+- Updated: 2026-12-14T18:35:00-05:00
 - Constraint (user, 2026-12-14): do NOT boot throwaway DSH cloned from the web profile — too much RAM, can crash DSH and all agents. Validate RAM-light only: `node --check`, ESM import tests, direct bridge curl + MCP stdio probes, no DSH process.
 
 ## Ready frontier
 
 | id | parent | priority | objective |
 |----|--------|----------|-----------|
-| ce-scope.release | ce-scope | P1 | Version bump + GitHub merge/tag/push |
 
 ## Task graph
 
@@ -98,10 +97,10 @@
 - Parent: ce-scope
 - Depends on: ce-scope.test
 - Contributes to parent: Makes the work durable and versioned on GitHub; completes the root.
-- Status: pending
+- Status: validated
 - Branch: master
 - Done criteria: package.json version bumped (minor for this feature), git log shows the merge, `git tag` lists ckpt/chrome-eye-tab-scope-1, `git ls-remote origin` shows the pushed tag and master.
-- Validation: `git tag --sort=-v:refname`, `git ls-remote --tags origin`, `git log --oneline -5` all reflect the release; validator on TASKS.md passes.
+- Validation: PASS 2026-12-14 — package.json 1.0.0 -> 1.1.0 (ca0435d); feat/chrome-eye-tab-scope merged to master (15e5243); annotated tag ckpt/chrome-eye-tab-scope-1 (fa6d780 -> 15e5243) pushed to git@github.com:crstalli/chrome-eye.git with master + feat branch; `git ls-remote` verifies master 15e52435 and tag present; validator passes. Root ce-scope remains in-progress solely on ce-scope.ext's user-side visual verdict (extension reload + bridge restart + Chrome consent click).
 - Git tag: ckpt/chrome-eye-tab-scope-1
 - Release candidate: no
 - Fix/retry rounds: 0/2
