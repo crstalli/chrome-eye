@@ -700,6 +700,50 @@ function renderShareText(p) {
 const CMD_PENDING_TTL_MS = 120 * 1000; // a command not completed in 2 min is dropped
 const cmdPending = new Map(); // id -> { id, action, params, createdAt, result?, error? }
 
+// --- tab context ("tab in context") -----------------------------------------
+// Each DSH session (identified by sessionId, supplied by the side panel) has a
+// SET of selected tabs plus one active tab. The extension reports the current
+// tab on open / on tab change; the bridge REJECTS browser commands from a
+// session that has no tab in context, and only ever tags a command with the
+// ACTIVE selected tab so downstream acts on that tab alone.
+// sessionId -> { tabs: Map(tabId -> {tabId,url,title,windowId,addedAt}), activeTabId }
+const tabContext = new Map();
+
+function tcSession(sessionId) {
+  if (!tabContext.has(sessionId)) tabContext.set(sessionId, { tabs: new Map(), activeTabId: null });
+  return tabContext.get(sessionId);
+}
+function tcList(s) {
+  return [...s.tabs.values()].map((t) => ({ tabId: t.tabId, url: t.url, title: t.title, windowId: t.windowId }));
+}
+function tcActive(sessionId) {
+  const s = tabContext.get(sessionId);
+  if (!s || s.tabs.size === 0) return null;
+  return s.tabs.get(s.activeTabId) || [...s.tabs.values()][0] || null;
+}
+let lastActiveTab = null; // { sessionId, tabId, url, title, windowId, at } — most recent selected tab (single-user loopback)
+function tcUpsertTab({ sessionId, tabId, url, title, windowId, select }) {
+  const s = tcSession(sessionId);
+  const tab = { tabId, url, title, windowId, addedAt: Date.now() };
+  s.tabs.set(String(tabId), tab);
+  if (select !== false) {
+    s.activeTabId = String(tabId);
+    lastActiveTab = { sessionId, tabId: String(tabId), url, title, windowId, at: tab.addedAt };
+  }
+  return { selected: tcList(s), active: s.activeTabId };
+}
+function tcDeselect({ sessionId, tabId }) {
+  const s = tabContext.get(sessionId);
+  if (!s) return { selected: [], active: null };
+  s.tabs.delete(String(tabId));
+  if (s.activeTabId === String(tabId)) s.activeTabId = [...s.tabs.keys()][0] || null;
+  return { selected: tcList(s), active: s.activeTabId };
+}
+function tcReject(res, sessionId) {
+  log('cmd rejected: no tab in context for session', sessionId);
+  return sendJson(res, 403, { ok: false, error: 'no tab in context', sessionId }, CORS_HEADERS);
+}
+
 function cmdIdOk(id) {
   return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
 }
@@ -749,10 +793,20 @@ async function handleCmd(req, res, url) {
     return sendJson(res, 400, { ok: false, error: 'body.id must be a string of [a-zA-Z0-9_-] (<=128)' }, CORS_HEADERS);
   }
   const action = typeof body.action === 'string' ? body.action : null;
-  const params = body.params && typeof body.params === 'object' ? body.params : null;
+  let params = body.params && typeof body.params === 'object' ? body.params : null;
   if (!action) {
     return sendJson(res, 400, { ok: false, error: 'body.action is required (screenshot|click|type|navigate)' }, CORS_HEADERS);
   }
+  // Tab-context enforcement: a browser command is only accepted for a session
+  // that has a selected tab, and it is tagged with that ACTIVE tab so the
+  // executor can only act on it.
+  const sessionId = typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : null;
+  if (!sessionId || sessionId.length > 128) {
+    return sendJson(res, 400, { ok: false, error: 'body.sessionId is required' }, CORS_HEADERS);
+  }
+  const active = tcActive(sessionId);
+  if (!active) return tcReject(res, sessionId);
+  params = { ...(params || {}), sessionId, tab: active, allowedTabs: tcList(tabContext.get(sessionId)) };
   if (!cmdPending.has(id)) {
     cmdPending.set(id, { id, action, params, createdAt: Date.now() });
   }
@@ -938,6 +992,38 @@ const server = createServer(async (req, res) => {
       } else {
         sendJson(res, 503, { ok: false, error: 'audit db not initialized' }, CORS_HEADERS);
       }
+    }
+    // --- tab context endpoints (side panel <-> bridge) ---
+    if (url.pathname === '/__chrome_eye/tab') {
+      if (req.method === 'POST') {
+        const raw = (await readBody(req, 1024 * 1024)).toString('utf8') || '{}';
+        let body; try { body = JSON.parse(raw); } catch { return sendJson(res, 400, { ok: false, error: 'invalid JSON' }, CORS_HEADERS); }
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+        const tabId = body.tabId;
+        if (!sessionId || sessionId.length > 128) return sendJson(res, 400, { ok: false, error: 'sessionId required' }, CORS_HEADERS);
+        if (tabId === undefined || tabId === null || tabId === '') return sendJson(res, 400, { ok: false, error: 'tabId required' }, CORS_HEADERS);
+        const out = tcUpsertTab({ sessionId, tabId, url: String(body.url ?? ''), title: String(body.title ?? ''), windowId: body.windowId, select: body.select !== false });
+        log('tab-context select', sessionId, 'tab', tabId, String(body.url ?? '').slice(0, 120), 'active=', out.active);
+        return sendJson(res, 200, { ok: true, sessionId, ...out }, CORS_HEADERS);
+      }
+      if (req.method === 'GET') {
+        const sessionId = url.searchParams.get('sessionId') || '';
+        const s = sessionId ? tabContext.get(sessionId) : null;
+        if (!s || s.tabs.size === 0) return sendJson(res, 404, { ok: false, error: 'no tab in context', sessionId }, CORS_HEADERS);
+        return sendJson(res, 200, { ok: true, sessionId, selected: tcList(s), active: s.activeTabId }, CORS_HEADERS);
+      }
+      return sendJson(res, 405, { ok: false, error: 'method not allowed' }, CORS_HEADERS);
+    }
+    if (req.method === 'GET' && url.pathname === '/__chrome_eye/tab/active') {
+      // For the DSH plugin (agent-called tools): the most recently selected tab.
+      if (!lastActiveTab) return sendJson(res, 404, { ok: false, error: 'no tab in context' }, CORS_HEADERS);
+      return sendJson(res, 200, { ok: true, tab: lastActiveTab }, CORS_HEADERS);
+    }
+    if (req.method === 'POST' && url.pathname === '/__chrome_eye/tab/deselect') {
+      const raw = (await readBody(req, 1024 * 1024)).toString('utf8') || '{}';
+      let body; try { body = JSON.parse(raw); } catch { return sendJson(res, 400, { ok: false, error: 'invalid JSON' }, CORS_HEADERS); }
+      const out = tcDeselect({ sessionId: String(body.sessionId ?? ''), tabId: body.tabId });
+      return sendJson(res, 200, { ok: true, ...out }, CORS_HEADERS);
     }
     // Everything else: full reverse proxy to the GUI (auth cookie attached).
     // The HTML document (GET /) is rewritten to inject the T2 session-restore

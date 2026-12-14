@@ -1061,4 +1061,88 @@ function discoverBridgeUrl() {
       setOverlay(false);
     });
   }
+
+  // --- Tab context ("tab in context") -----------------------------------------
+  // On panel open, bring the CURRENT tab into context (select it -> POST
+  // /__chrome_eye/tab). The harness iframe is shown ONLY when the active tab is
+  // in the session's selected set; otherwise a gate overlay offers
+  // "Select current tab". Tab switches re-check the gate but do NOT auto-select.
+  var tabGateOverlay = null;
+  var tabCtxStarted = false;
+  function getSessionId() {
+    if (typeof seedLastSeen === 'string' && seedLastSeen) return seedLastSeen;
+    try {
+      var v = localStorage.getItem('dsh.sessions.current');
+      if (v) { var o = JSON.parse(v); if (o && o.sessionId) return o.sessionId; if (typeof v === 'string' && v) return v; }
+    } catch (e) {}
+    return null;
+  }
+  function activeTab() {
+    return chrome.tabs.query({ active: true, currentWindow: true }).then(function (ts) { return ts && ts[0]; });
+  }
+  function reportTab(tab, select) {
+    if (!BRIDGE_URL || !tab) return Promise.resolve(null);
+    var sid = getSessionId();
+    if (!sid) return Promise.resolve(null);
+    return fetch(BRIDGE_URL + '/__chrome_eye/tab', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: sid, tabId: tab.id, url: tab.url || '', title: tab.title || '', windowId: tab.windowId, select: select !== false })
+    }).then(function (r) { return r.json().catch(function () { return null; }); }).catch(function () { return null; });
+  }
+  function ensureTabGateEl() {
+    if (tabGateOverlay) return tabGateOverlay;
+    var d = document.createElement('div');
+    d.id = 'tab-gate-overlay';
+    d.setAttribute('hidden', '');
+    d.style.cssText = 'position:absolute;left:0;right:0;top:36px;height:calc(100% - 76px);z-index:9;background:#151517;color:#eee;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;text-align:center;';
+    d.innerHTML = '<div style="font-size:15px">This tab is not in context.</div>' +
+      '<div style="font-size:12px;opacity:.7;max-width:70%">chrome-eye is active only on selected tabs. Select the current tab to bring it into context, or switch to an already-selected tab.</div>' +
+      '<button id="tab-gate-select" style="padding:6px 14px;cursor:pointer">Select current tab</button>';
+    var anchor = document.getElementById('stage-row');
+    (anchor ? anchor.parentElement : document.body).appendChild(d);
+    tabGateOverlay = d;
+    d.querySelector('#tab-gate-select').addEventListener('click', function () {
+      activeTab().then(function (t) { return reportTab(t, true); }).then(refreshTabGate);
+    });
+    return d;
+  }
+  function refreshTabGate() {
+    if (!BRIDGE_URL) return;
+    var sid = getSessionId();
+    if (!sid) return;
+    activeTab().then(function (tab) {
+      if (!tab) return;
+      fetch(BRIDGE_URL + '/__chrome_eye/tab?sessionId=' + encodeURIComponent(sid), { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (info) {
+          var el = ensureTabGateEl();
+          var sel = info && info.ok && Array.isArray(info.selected) ? info.selected : [];
+          var isSel = sel.some(function (t) { return String(t.tabId) === String(tab.id); });
+          if (isSel) el.setAttribute('hidden', ''); else el.removeAttribute('hidden');
+        })
+        .catch(function () {});
+    });
+  }
+  function startTabContext() {
+    if (tabCtxStarted) return;
+    if (!getSessionId()) return; // session not seeded yet; interval retries
+    tabCtxStarted = true;
+    // On open: bring the current tab into context (select it).
+    activeTab().then(function (tab) { return reportTab(tab, true); }).then(refreshTabGate);
+  }
+  var tabCtxTimer = setInterval(function () {
+    if (!tabCtxStarted) startTabContext(); else clearInterval(tabCtxTimer);
+  }, 1000);
+  setTimeout(function () { clearInterval(tabCtxTimer); }, 20000);
+  try {
+    chrome.tabs.onActivated.addListener(function () { refreshTabGate(); });
+    chrome.tabs.onUpdated.addListener(function (tabId, info) {
+      if (info.url || info.status === 'complete') {
+        chrome.tabs.query({ active: true, currentWindow: true }).then(function (ts) {
+          var t = ts && ts[0];
+          if (t && t.id === tabId) refreshTabGate();
+        });
+      }
+    });
+  } catch (e) { console.log('[chrome-eye] tab listeners failed', e); }
 })();
