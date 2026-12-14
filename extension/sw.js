@@ -95,6 +95,65 @@ function captureTabScreenshot(tab) {
 // ---------------------------------------------------------------------------
 
 var stagedTabs = []; // [{id, title, url, favIconUrl, active}]
+var panelOpen = false;
+
+// The staged list and the panel-open flag live in chrome.storage.session so
+// they survive service-worker idle restarts (module variables do not).
+var STAGED_KEY = 'ceStagedTabs';
+var PANEL_OPEN_KEY = 'cePanelOpen';
+
+function persistStaged() {
+  try {
+    var copy = stagedTabs.map(function (s) {
+      return {
+        id: s.id,
+        title: s.title || '',
+        url: s.url || '',
+        favIconUrl: s.favIconUrl || '',
+        active: !!s.active
+      };
+    });
+    var p = chrome.storage.session.set(objFromKey(STAGED_KEY, copy));
+    if (p && typeof p.catch === 'function') p.catch(function () { /* session storage full/unavailable */ });
+  } catch (e) { /* storage.session unavailable — degrade to memory only */ }
+}
+
+function objFromKey(key, value) {
+  var o = {};
+  o[key] = value;
+  return o;
+}
+
+function persistPanelOpen() {
+  try {
+    var p = chrome.storage.session.set(objFromKey(PANEL_OPEN_KEY, panelOpen));
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  } catch (e) { /* ignore */ }
+}
+
+(function restoreDurableState() {
+  try {
+    var p = chrome.storage.session.get([STAGED_KEY, PANEL_OPEN_KEY]).then(function (obj) {
+      if (!obj) return;
+      var stored = obj[STAGED_KEY];
+      if (Array.isArray(stored)) {
+        stagedTabs = stored
+          .filter(function (s) { return s && typeof s.id === 'number'; })
+          .map(function (s) {
+            return {
+              id: s.id,
+              title: s.title || '',
+              url: s.url || '',
+              favIconUrl: s.favIconUrl || '',
+              active: !!s.active
+            };
+          });
+      }
+      if (obj[PANEL_OPEN_KEY] === true) panelOpen = true;
+    });
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  } catch (e) { /* storage.session unavailable — start empty */ }
+})();
 
 function getWebTabsInCurrentWindow() {
   return chrome.tabs.query({ currentWindow: true }).then(function (tabs) {
@@ -127,18 +186,35 @@ function listTabsHandler() {
 }
 
 function stageTabHandler(tabId) {
-  return getWebTabsInCurrentWindow().then(function (tabs) {
-    var tab = tabs.find(function (t) { return t.id === tabId; });
-    if (!tab) return { ok: false, error: 'tab not found' };
-    var exists = stagedTabs.find(function (s) { return s.id === tabId; });
+  // Stage by explicit tab id (tabs.get works across windows), or fall back to
+  // the active tab of the current window when no id is given.
+  var lookup;
+  if (typeof tabId === 'number' && isFinite(tabId)) {
+    lookup = chrome.tabs.get(tabId).then(
+      function (t) { return [t]; },
+      function () { return []; }
+    );
+  } else {
+    lookup = chrome.tabs.query({ active: true, currentWindow: true });
+  }
+  return lookup.then(function (tabs) {
+    if (!tabs || !tabs.length) {
+      return { ok: false, error: 'tab not found', staged: stagedTabs };
+    }
+    var tab = tabs[0];
+    if (!isWebUrl(tab.url)) {
+      return { ok: false, error: 'only http(s) tabs can be staged', staged: stagedTabs };
+    }
+    var exists = stagedTabs.find(function (s) { return s.id === tab.id; });
     if (!exists) {
       stagedTabs.push({
         id: tab.id,
         title: tab.title || '',
         url: tab.url || '',
         favIconUrl: tab.favIconUrl || '',
-        active: tab.active
+        active: !!tab.active
       });
+      persistStaged();
     }
     return { ok: true, staged: stagedTabs };
   });
@@ -146,15 +222,207 @@ function stageTabHandler(tabId) {
 
 function unstageTabHandler(tabId) {
   stagedTabs = stagedTabs.filter(function (s) { return s.id !== tabId; });
+  persistStaged();
   return Promise.resolve({ ok: true, staged: stagedTabs });
 }
 
+// "→ Add to session" is CONFIRM ONLY: the staged list stays armed in the SW
+// (and in session storage); nothing is captured yet. The actual capture
+// happens in attachStagedContext() when the GUI composer hook intercepts the
+// user's next prompt send (chrome-eye:prompt-attach).
 function addStagedHandler() {
-  return Promise.resolve({ ok: true, staged: stagedTabs });
+  persistStaged();
+  return Promise.resolve({ ok: true, armed: stagedTabs.length, staged: stagedTabs });
 }
 
 function panelStateHandler() {
-  return Promise.resolve({ ok: true, staged: stagedTabs });
+  return Promise.resolve({ ok: true, panelOpen: panelOpen, staged: stagedTabs });
+}
+
+function panelOpenHandler() {
+  panelOpen = true;
+  persistPanelOpen();
+  injectComposerHook();
+  return { ok: true, panelOpen: true };
+}
+
+function panelClosedHandler() {
+  panelOpen = false;
+  persistPanelOpen();
+  return { ok: true, panelOpen: false };
+}
+
+// The composer hook normally rides along as a manifest content script on the
+// GUI ports; this is the recovery path (and the scraper import point) used
+// when the side panel opens or the GUI finishes a navigation.
+var SCRAPER_LOADED = false;
+function injectComposerHook() {
+  if (!SCRAPER_LOADED) {
+    try {
+      importScripts('scraper.js');
+      SCRAPER_LOADED = true;
+    } catch (e) { /* importScripts unavailable outside a real SW; not fatal */ }
+  }
+  var guiUrls = ['http://127.0.0.1:3080/*', 'http://127.0.0.1:3081/*'];
+  var chain = Promise.resolve();
+  guiUrls.forEach(function (url) {
+    chain = chain.then(function () {
+      return chrome.tabs.query({ url: url }).then(function (tabs) {
+        (tabs || []).forEach(function (t) {
+          if (!t || t.id == null) return;
+          try {
+            var p = chrome.scripting.executeScript({
+              target: { tabId: t.id },
+              files: ['composer-hook.js'],
+              injectIntoAllFrames: true
+            });
+            if (p && typeof p.catch === 'function') {
+              p.catch(function () { /* tab closed mid-injection; harmless */ });
+            }
+          } catch (e) { /* ignore */ }
+        });
+      }, function () { /* query failed; skip this port */ });
+    });
+  });
+  return chain;
+}
+
+try {
+  chrome.webNavigation.onCompleted.addListener(function (details) {
+    var url = details && details.url;
+    if (!url) return;
+    if (url.indexOf('http://127.0.0.1:3080/') === 0 || url.indexOf('http://127.0.0.1:3081/') === 0) {
+      injectComposerHook();
+    }
+  });
+} catch (e) { /* webNavigation unavailable; the manifest content script covers it */ }
+
+// ---------------------------------------------------------------------------
+// Prompt-time attach (Task J): capture every staged page FRESH at the moment
+// the user submits a prompt, build ONE context block, and let the hook append
+// it to the composer. One-shot: the staged list clears on every attach
+// attempt — even an all-failed refusal (the user must stage again).
+// ---------------------------------------------------------------------------
+
+var ATTACH_PER_PAGE_CHARS = 20000;
+var ATTACH_TOTAL_BUDGET = 100000;
+
+function isNoReceiverError(err) {
+  var m = String((err && err.message) || err);
+  return /receiving end does not exist|no receiver/i.test(m);
+}
+
+function captureForAttach(tabId) {
+  return chrome.tabs.sendMessage(tabId, { type: 'chrome-eye:capture' }).then(function (cap) {
+    return cap;
+  }, function (err) {
+    if (!isNoReceiverError(err)) {
+      // Real failure (tab closed, content script errored): do NOT inject.
+      throw new Error('tab capture failed: ' + String((err && err.message) || err) + ' (tab ' + tabId + ')');
+    }
+    // content.js is not (or no longer) in this tab — inject it, then retry
+    // once. If injection itself is blocked (chrome:// URL, permissions), the
+    // retry still runs and its failure is reported with the after-injection
+    // wording, mirroring driveOnTab's error contract.
+    return chrome.scripting
+      .executeScript({ target: { tabId: tabId }, files: ['content.js'] })
+      .catch(function () { /* injection may be blocked; retry anyway */ })
+      .then(function () {
+        return chrome.tabs.sendMessage(tabId, { type: 'chrome-eye:capture' });
+      })
+      .then(function (cap) {
+        return cap;
+      }, function (retryErr) {
+        throw new Error('tab capture failed after content-script injection: ' +
+          String((retryErr && retryErr.message) || retryErr) + ' (tab ' + tabId + ')');
+      });
+  });
+}
+
+function attachStagedContext() {
+  if (!stagedTabs.length) {
+    return Promise.resolve({ ok: false, error: 'no staged pages', attached: 0, contextText: '' });
+  }
+
+  // One-shot: consume the staged list BEFORE capturing so even a refusal
+  // clears it.
+  var queue = stagedTabs.slice();
+  stagedTabs = [];
+  persistStaged();
+
+  var parts = [];
+  var failed = [];
+  var usedChars = 0;
+
+  function step(i) {
+    if (i >= queue.length) return Promise.resolve();
+    var entry = queue[i];
+    return captureForAttach(entry.id).then(function (cap) {
+      var body = String((cap && cap.text) || '');
+      if (usedChars + body.length > ATTACH_TOTAL_BUDGET) {
+        failed.push({ id: entry.id, title: entry.title || '', reason: 'context budget exhausted' });
+      } else {
+        var truncated = body.length > ATTACH_PER_PAGE_CHARS;
+        if (truncated) body = body.slice(0, ATTACH_PER_PAGE_CHARS);
+        usedChars += body.length;
+        parts.push({
+          title: (cap && cap.title) || entry.title || '',
+          url: (cap && cap.url) || entry.url || '',
+          body: body,
+          truncated: truncated
+        });
+      }
+    }, function (err) {
+      failed.push({
+        id: entry.id,
+        title: entry.title || '',
+        reason: String((err && err.message) || err)
+      });
+    }).then(function () {
+      return step(i + 1);
+    });
+  }
+
+  return step(0).then(function () {
+    if (!parts.length) {
+      var errText = 'no captures: ' + failed.map(function (f) {
+        return f.title + ': ' + f.reason;
+      }).join('; ');
+      return { ok: false, error: errText, attached: 0, contextText: '', failed: failed, staged: stagedTabs };
+    }
+
+    var blocks = parts.map(function (p, idx) {
+      var header = '=== ' + (idx + 1) + '. ' + p.title + ' \u2014 ' + p.url +
+        (p.truncated ? ' [truncated]' : '') + ' ===';
+      return header + '\n' + p.body;
+    });
+    var contextText = '[chrome-eye: context from ' + parts.length + ' staged ' +
+      (parts.length === 1 ? 'page' : 'pages') + ', captured just now]\n\n' +
+      blocks.join('\n\n');
+    if (failed.length) {
+      contextText += '\n\n' + failed.map(function (f) {
+        return '(chrome-eye could not capture: ' + f.title + ')';
+      }).join('\n');
+    }
+
+    // Tell the open panel what happened (best effort: the panel may be
+    // closed; the composer hook reports the outcome to the user anyway).
+    try {
+      var p = chrome.runtime.sendMessage({
+        type: 'chrome-eye:attach-result',
+        result: {
+          ok: true,
+          attached: parts.length,
+          failed: failed.length,
+          staged: stagedTabs,
+          contextText: contextText
+        }
+      });
+      if (p && typeof p.catch === 'function') p.catch(function () { /* no listener; swallow */ });
+    } catch (e) { /* extension context gone; the composer reports anyway */ }
+
+    return { ok: true, attached: parts.length, contextText: contextText, failed: failed, staged: stagedTabs };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -404,8 +672,24 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     addStagedHandler().then(sendResponse);
     return true;
   }
+  // panel-state is answered SYNCHRONOUSLY: the composer hook refreshes right
+  // after staging and expects the badge to update within the same task, and
+  // the staged list lives in SW memory anyway (session storage is only the
+  // restart-durability mirror).
   if (type === 'chrome-eye:panel-state') {
-    panelStateHandler().then(sendResponse);
+    sendResponse({ ok: true, panelOpen: panelOpen, staged: stagedTabs });
+    return false;
+  }
+  if (type === 'chrome-eye:panel-open') {
+    sendResponse(panelOpenHandler());
+    return false;
+  }
+  if (type === 'chrome-eye:panel-closed') {
+    sendResponse(panelClosedHandler());
+    return false;
+  }
+  if (type === 'chrome-eye:prompt-attach') {
+    attachStagedContext().then(sendResponse);
     return true;
   }
 
