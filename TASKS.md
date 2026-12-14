@@ -4,15 +4,15 @@
 
 - Goal: Scope chrome-eye browser control to a per-session "selected tab": the side panel auto-selects the current tab on open, the :3081 bridge rejects sessions with no tab in context and only allows operations on the selected tab, and chrome-eye.* tools run over the Chrome-144 consent-mode CDP WebSocket on that tab only (audit + nav allowlist). Verified on throwaway instances, then released to GitHub with a version bump.
 - Selected root: ce-scope
-- Next node: ce-scope.ext
+- Next node: ce-scope.plugin
 - Last checkpoint tag: none
-- Updated: 2026-12-14T01:30:24-05:00
+- Updated: 2026-12-14T01:41:57-05:00
 
 ## Ready frontier
 
 | id | parent | priority | objective |
 |----|--------|----------|-----------|
-| ce-scope.ext | ce-scope | P0 | Extension: select current tab on open; panel active only on selected tabs |
+| ce-scope.plugin | ce-scope | P0 | Reimplement chrome-eye.* tools over CDP WebSocket, scoped to selected tab |
 
 ## Task graph
 
@@ -52,10 +52,10 @@
 - Parent: ce-scope
 - Depends on: ce-scope.bridge
 - Contributes to parent: Produces the "tab in context" the bridge enforces on; without it sessions have no tab and the bridge correctly rejects them.
-- Status: pending
-- Branch: feat/ext-select-tab
-- Done criteria: panel.js/sw.js on open call chrome.tabs.query active + POST /__chrome_eye/tab; tabs.onUpdated/onActivated re-report; panel UI gates the DSH iframe on "active tab ∈ selected set" (from bridge GET) and otherwise shows the select prompt; a selected tab shows the harness.
-- Validation: Load unpacked extension in Windows Chrome against a throwaway bridge; open panel on tab A → bridge has A recorded and panel shows harness; switch to tab B (not selected) → panel shows select prompt; select B → harness shows. Screenshot verdict via bonzai-rtx-img.
+- Status: in-progress
+- Branch: feat/chrome-eye-tab-scope
+- Done criteria: panel.js on open selects the current tab into context (POST /__chrome_eye/tab select:true); the harness iframe is gated to show only when the active tab ∈ the session's selected set (bridge GET), otherwise a "Select current tab" gate overlay; tab switches re-check the gate (no auto-select); selecting via the gate adds the tab.
+- Validation: Code committed (extension/panel.js tab-context block; node --check OK). User-perspective visual verdict (panel shows harness on selected tab, gate on unselected tab) deferred to ce-scope.test with a bonzai-rtx-img screenshot, since it needs the unpacked extension in Windows Chrome.
 - Git tag: none
 - Release candidate: no
 - Fix/retry rounds: 0/2
@@ -65,10 +65,10 @@
 - Objective: Replace the broken Playwright/connectOverCDP(:9223) backend of chrome-eye-tools with the proven raw CDP-WebSocket engine, keep the chrome-eye.* tool names, pin each session to its selected tab (read from the bridge), enforce a nav allowlist, and audit every call to JSONL.
 - Priority: P0
 - Parent: ce-scope
-- Depends on: ce-scope.bridge, ce-scope.ext
+- Depends on: ce-scope.bridge
 - Contributes to parent: The actual tool layer agents call; enforces "only the selected tab" at execution time (session-scoped targetId) plus audit + allowlist.
 - Status: pending
-- Branch: feat/plugin-cdp-scoped
+- Branch: feat/chrome-eye-tab-scope
 - Done criteria: chrome-eye-tools src imports the cdp engine (ws url from DevToolsActivePort); each tool resolves the session's selected tab from the bridge and attaches only that targetId; no tab => tool throws "no tab in context"; navigate enforces allowlist; every call appends a JSONL audit line; plugin registers in a throwaway DSH instance with zero import errors.
 - Validation: Fresh-profile throwaway DSH (env -u DSH_PROFILE/DSH_PROFILE_DIR, --port 309x) with overlay mounting the new plugin; assert [chrome-eye] tools register; drive browser_see on the pinned tab against live Windows Chrome and confirm screenshot+text; confirm audit file grows and wrong-tab/no-tab are rejected.
 - Git tag: none
