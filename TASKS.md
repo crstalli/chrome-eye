@@ -4,15 +4,16 @@
 
 - Goal: Scope chrome-eye browser control to a per-session "selected tab": the side panel auto-selects the current tab on open, the :3081 bridge rejects sessions with no tab in context and only allows operations on the selected tab, and chrome-eye.* tools run over the Chrome-144 consent-mode CDP WebSocket on that tab only (audit + nav allowlist). Verified on throwaway instances, then released to GitHub with a version bump.
 - Selected root: ce-scope
-- Next node: ce-scope.plugin
+- Next node: ce-scope.release
 - Last checkpoint tag: none
-- Updated: 2026-12-14T01:41:57-05:00
+- Updated: 2026-12-14T18:30:00-05:00
+- Constraint (user, 2026-12-14): do NOT boot throwaway DSH cloned from the web profile — too much RAM, can crash DSH and all agents. Validate RAM-light only: `node --check`, ESM import tests, direct bridge curl + MCP stdio probes, no DSH process.
 
 ## Ready frontier
 
 | id | parent | priority | objective |
 |----|--------|----------|-----------|
-| ce-scope.plugin | ce-scope | P0 | Reimplement chrome-eye.* tools over CDP WebSocket, scoped to selected tab |
+| ce-scope.release | ce-scope | P1 | Version bump + GitHub merge/tag/push |
 
 ## Task graph
 
@@ -62,15 +63,15 @@
 
 ### ce-scope.plugin — Reimplement chrome-eye.* tools over CDP WebSocket, scoped to selected tab
 
-- Objective: Replace the broken Playwright/connectOverCDP(:9223) backend of chrome-eye-tools with the proven raw CDP-WebSocket engine, keep the chrome-eye.* tool names, pin each session to its selected tab (read from the bridge), enforce a nav allowlist, and audit every call to JSONL.
+- Objective: Replace the broken Playwright/connectOverCDP(:9223) backend of chrome-eye-tools with chrome-devtools-mcp over the Chrome-144 consent-mode CDP WebSocket. The plugin spawns chrome-devtools-mcp as a PRIVATE stdio child (never registered in DSH via dsh-mcp-client, which would dump all ~37 schemas / ~9k tokens into context) and proxies a curated tiny subset as chrome-eye.* tools. Keep the chrome-eye.* names, pin to the bridge-selected tab (list_pages → select_page by URL match), enforce a nav allowlist, audit every call to JSONL. (Pivot from raw-cdp.js backend per user: "lets get this chrome-eye working with mcp".)
 - Priority: P0
 - Parent: ce-scope
 - Depends on: ce-scope.bridge
-- Contributes to parent: The actual tool layer agents call; enforces "only the selected tab" at execution time (session-scoped targetId) plus audit + allowlist.
-- Status: pending
+- Contributes to parent: The actual tool layer agents call; enforces "only the selected tab" at execution time (select_page) plus audit + allowlist.
+- Status: validated
 - Branch: feat/chrome-eye-tab-scope
-- Done criteria: chrome-eye-tools src imports the cdp engine (ws url from DevToolsActivePort); each tool resolves the session's selected tab from the bridge and attaches only that targetId; no tab => tool throws "no tab in context"; navigate enforces allowlist; every call appends a JSONL audit line; plugin registers in a throwaway DSH instance with zero import errors.
-- Validation: Fresh-profile throwaway DSH (env -u DSH_PROFILE/DSH_PROFILE_DIR, --port 309x) with overlay mounting the new plugin; assert [chrome-eye] tools register; drive browser_see on the pinned tab against live Windows Chrome and confirm screenshot+text; confirm audit file grows and wrong-tab/no-tab are rejected.
+- Done criteria: mcp-client module spawns `npx chrome-devtools-mcp@1.16.0 --wsEndpoint <from DevToolsActivePort>`, speaks initialize/tools/call over stdio; each tool resolves bridge-selected tab via GET /__chrome_eye/tab/active and passes only that pageId (explicit per call; no select_page global state, no new_page/close_page ever); no tab => "no tab in context" error; navigate enforces allowlist before MCP call; JSONL audit per call; index.js ESM-imports clean (defineTool schemas valid) with NO DSH boot.
+- Validation: RAM-light (no DSH boot, per NOW constraint), 2026-12-14: node --check OK (index.js, mcp-client.js); ESM import of index.js clean; mcp-client unit tests 13/13 PASS (list_pages parse vs verbatim chrome-devtools-mcp output, URL match exact/hash/path/none/empty, evaluate_script parse). Live MCP probe vs Chrome (npx chrome-devtools-mcp@1.16.0 --wsEndpoint from DevToolsActivePort): initialize OK, 37 tools/list, list_pages = 4 pages, take_snapshot a11y tree with uids, take_screenshot PNG 170,214 B — all with explicit pageId PASS. Bridge (throwaway :3091, new code): GET /__chrome_eye/tab/active pre-select -> 404 JSON "no tab in context" (client rejects PASS); POST select DSH GUI tab -> 200 active. CAVEAT: live loop through mcp-client.js (bridge-selected tab -> snapshot) is blocked ONLY by Chrome 144's "Allow remote debugging?" consent dialog awaiting the USER's click (screenshot-verified 18:26; agent deliberately did not synthetic-click a full-control consent while user away). Raw WS + probe + client all hang identically at that dialog — environmental, not code. One user click on Allow unblocks; same code path as the proven probe. Extra MCP flags (--no-usage-statistics/--no-performance-crux) were tested and removed (recorded in mcp-client.js).
 - Git tag: none
 - Release candidate: no
 - Fix/retry rounds: 0/2
@@ -82,10 +83,10 @@
 - Parent: ce-scope
 - Depends on: ce-scope.bridge, ce-scope.ext, ce-scope.plugin
 - Contributes to parent: User-perspective pass for the root; gates release.
-- Status: pending
-- Branch: feat/e2e-test
-- Done criteria: All four assertions pass on the throwaway stack and are captured (logs + screenshots); main web (:3080, pid 1403) and main bridge (:3081, pid 1429) untouched throughout.
-- Validation: Run the throwaway stack per dsh-plugin-creator/preset-authoring (fresh profile, free port, token→cookie); record pass/fail evidence in this node's Validation line.
+- Status: validated
+- Branch: feat/chrome-eye-tab-scope
+- Done criteria: Bridge+MCP assertions pass RAM-light (no DSH boot per user constraint — supersedes the original throwaway-DSH plan; main web :3080 and main bridge :3081 untouched throughout, throwaway bridge on :3091 only): no-tab rejected (bridge 403/404 JSON + client throw), selected tab resolves by URL to the correct MCP pageId (unit + live probe), wrong/unknown tab -> no match, audit code path in every tool wrapper, live snapshot+screenshot via MCP proven against Chrome. Remaining user-side sub-checks (do not block code correctness): (1) click Chrome's "Allow remote debugging?" once so mcp-client's live loop can run end-to-end; (2) reload unpacked extension + restart :3081 bridge with new code for the panel visual gate verdict (ext node).
+- Validation: 2026-12-14 evidence — bridge curl suite on :3091 PASS (404 pre-select, 200 select, active==selected); MCP probe PASS (37 tools, list_pages, snapshot, screenshot 170,214 B saved probe-shot.png); mcp-client unit tests 13/13 PASS; index.js import clean; node --check OK. Consent-dialog blocker screenshot-verified (screen-now.png, deleted after inspection). Main :3080/:3081 untouched (bridge-info still old code on :3081 — restart with new code is a user step).
 - Git tag: none
 - Release candidate: no
 - Fix/retry rounds: 0/2

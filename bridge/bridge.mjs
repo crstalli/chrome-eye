@@ -721,11 +721,15 @@ function tcActive(sessionId) {
   if (!s || s.tabs.size === 0) return null;
   return s.tabs.get(s.activeTabId) || [...s.tabs.values()][0] || null;
 }
+let lastActiveTab = null; // { sessionId, tabId, url, title, windowId, at } — most recent selected tab (single-user loopback)
 function tcUpsertTab({ sessionId, tabId, url, title, windowId, select }) {
   const s = tcSession(sessionId);
   const tab = { tabId, url, title, windowId, addedAt: Date.now() };
   s.tabs.set(String(tabId), tab);
-  if (select !== false) s.activeTabId = String(tabId);
+  if (select !== false) {
+    s.activeTabId = String(tabId);
+    lastActiveTab = { sessionId, tabId: String(tabId), url, title, windowId, at: tab.addedAt };
+  }
   return { selected: tcList(s), active: s.activeTabId };
 }
 function tcDeselect({ sessionId, tabId }) {
@@ -1009,6 +1013,11 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, sessionId, selected: tcList(s), active: s.activeTabId }, CORS_HEADERS);
       }
       return sendJson(res, 405, { ok: false, error: 'method not allowed' }, CORS_HEADERS);
+    }
+    if (req.method === 'GET' && url.pathname === '/__chrome_eye/tab/active') {
+      // For the DSH plugin (agent-called tools): the most recently selected tab.
+      if (!lastActiveTab) return sendJson(res, 404, { ok: false, error: 'no tab in context' }, CORS_HEADERS);
+      return sendJson(res, 200, { ok: true, tab: lastActiveTab }, CORS_HEADERS);
     }
     if (req.method === 'POST' && url.pathname === '/__chrome_eye/tab/deselect') {
       const raw = (await readBody(req, 1024 * 1024)).toString('utf8') || '{}';
