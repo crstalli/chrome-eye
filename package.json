@@ -1,6 +1,6 @@
 {
   "name": "chrome-eye",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Chrome Eye — agent-driven browser control extension for DSH",
   "main": "plugins/chrome-eye-tools/index.js",
