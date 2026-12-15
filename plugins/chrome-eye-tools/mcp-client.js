@@ -170,12 +170,31 @@ export class McpClient {
     );
   }
 
-  /** Defensive parse of evaluate_script output text into an object. */
+  /**
+   * Defensive parse of evaluate_script output text into a value.
+   * chrome-devtools-mcp renders the script's return as a ```json fenced,
+   * JSON-string-QUOTED value (because our scripts return JSON.stringify(...)
+   * strings), e.g.: Script ran on page and returned:\n```json\n"{\"a\":1}"\n```
+   * So: unwrap fence -> try parse -> if a string came back, parse again ->
+   * brace-scan fallback -> unescape fallback -> {text}.
+   */
   static parseEvalText(text, fallbackText) {
-    const t = (text || "").trim();
-    try { return JSON.parse(t); } catch {}
+    let t = (text || "").trim();
+    const fence = t.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
+    if (fence) t = fence[1].trim();
+    const attempt = (s) => { try { return JSON.parse(s); } catch {} return undefined; };
+    let v = attempt(t);
+    if (typeof v === "string") v = attempt(v) ?? v; // double-encoded: quoted JSON string
+    if (v && typeof v === "object") return v;
     const a = t.indexOf("{"), b = t.lastIndexOf("}");
-    if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch {} }
+    if (a >= 0 && b > a) {
+      const inner = t.slice(a, b + 1);
+      v = attempt(inner);
+      if (v && typeof v === "object") return v;
+      const unesc = inner.replace(/\\"/g, '"').replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\\\/g, "\\");
+      v = attempt(unesc);
+      if (v && typeof v === "object") return v;
+    }
     return { text: fallbackText ?? t };
   }
 }
