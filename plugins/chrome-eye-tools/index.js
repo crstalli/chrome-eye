@@ -104,7 +104,10 @@ function audit(tool, args, outcome, extra = {}) {
 async function audited(tool, args, fn) {
   try {
     const r = await fn();
-    audit(tool, args, "ok");
+    // A DENIED result (e.g. navigate outside the allowlist) is a policy
+    // outcome, not an "ok" — tag it so the audit line says DENIED.
+    const outcome = r && typeof r.status === "string" && r.status.startsWith("DENIED") ? "DENIED" : "ok";
+    audit(tool, args, outcome);
     return r;
   } catch (e) {
     audit(tool, args, "error: " + String(e.message || e).slice(0, 200));
@@ -344,7 +347,6 @@ const navigateTool = defineTool({
     return audited("navigate", args, async () => {
       const tab = await getSelectedTab();
       if (!allowlisted(args.url)) {
-        audit("navigate", args, "DENIED");
         return { status: `DENIED: ${args.url} not in allowlist (${CONFIG.allow.join(", ")})`, url: tab.url };
       }
       if (CONFIG.dryRun) return { status: `[dryRun] -> ${args.url}`, url: tab.url };

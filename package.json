@@ -2,7 +2,7 @@
   "name": "chrome-eye",
   "version": "1.1.0",
   "private": true,
-  "description": "Chrome Eye — agent-driven browser control extension for DSH",
+  "description": "Chrome Eye \u2014 agent-driven browser control extension for DSH",
   "main": "plugins/chrome-eye-tools/index.js",
   "type": "module",
   "files": [
@@ -26,8 +26,7 @@
     "@deepseek-ai/dsh-tools": "*"
   },
   "dependencies": {
-    "ws": "^8.18.0",
-    "playwright": "^1.50.0"
+    "ws": "^8.18.0"
   },
   "dsh": {
     "bundle": {
