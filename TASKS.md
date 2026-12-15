@@ -6,8 +6,9 @@
 - Selected root: ce-scope
 - Next node: ce-scope.ext
 - Last checkpoint tag: ckpt/chrome-eye-tab-scope-1
-- Updated: 2026-12-14T18:35:00-05:00
+- Updated: 2026-12-15T10:22:00-05:00
 - Constraint (user, 2026-12-14): do NOT boot throwaway DSH cloned from the web profile — too much RAM, can crash DSH and all agents. Validate RAM-light only: `node --check`, ESM import tests, direct bridge curl + MCP stdio probes, no DSH process.
+- Fallback profile (user request 2026-12-15): /home/cztl/.dsh/profiles/ce-fallback = stock DSH (bundles: dsh-base + dsh-web-app) + chrome-eye + dsh-chrome-eye-preset ONLY (all personal bundles stripped: free-web-search, subagent-pool, agent-swarm, project presets, sim-records, context-memory, session-preset-switch, preset-manager). Own bridge port 3091/guiPort 3090. Un-booted (RAM constraint) — verified statically only (YAML parses, 11 rows, no personal refs, chrome-eye row points at its own copy with new code). Boot when needed: `dsh --profile ce-fallback --port 3090 --no-open`. Avoid the chrome-eye preset inside it (its preset bundle points at the MAIN profile's installed path by design).
 
 ## Ready frontier
 
@@ -55,7 +56,7 @@
 - Status: in-progress
 - Branch: feat/chrome-eye-tab-scope
 - Done criteria: panel.js on open selects the current tab into context (POST /__chrome_eye/tab select:true); the harness iframe is gated to show only when the active tab ∈ the session's selected set (bridge GET), otherwise a "Select current tab" gate overlay; tab switches re-check the gate (no auto-select); selecting via the gate adds the tab.
-- Validation: Code committed (extension/panel.js tab-context block; node --check OK). User-perspective visual verdict (panel shows harness on selected tab, gate on unselected tab) deferred to ce-scope.test with a bonzai-rtx-img screenshot, since it needs the unpacked extension in Windows Chrome.
+- Validation: Code committed (extension/panel.js tab-context block; node --check OK) and synced into the installed bundle (/home/cztl/.dsh/profiles/web/node_modules/chrome-eye/extension/panel.js, identical). Remaining ONLY user-side actions (agent must not click): (1) reload the unpacked extension in chrome://extensions; (2) verdict screenshots — panel shows harness on the selected tab, gate overlay on an unselected tab. No further code work identified.
 - Git tag: none
 - Release candidate: no
 - Fix/retry rounds: 0/2
@@ -85,7 +86,7 @@
 - Status: validated
 - Branch: feat/chrome-eye-tab-scope
 - Done criteria: Bridge+MCP assertions pass RAM-light (no DSH boot per user constraint — supersedes the original throwaway-DSH plan; main web :3080 and main bridge :3081 untouched throughout, throwaway bridge on :3091 only): no-tab rejected (bridge 403/404 JSON + client throw), selected tab resolves by URL to the correct MCP pageId (unit + live probe), wrong/unknown tab -> no match, audit code path in every tool wrapper, live snapshot+screenshot via MCP proven against Chrome. Remaining user-side sub-checks (do not block code correctness): (1) click Chrome's "Allow remote debugging?" once so mcp-client's live loop can run end-to-end; (2) reload unpacked extension + restart :3081 bridge with new code for the panel visual gate verdict (ext node).
-- Validation: 2026-12-14 evidence — bridge curl suite on :3091 PASS (404 pre-select, 200 select, active==selected); MCP probe PASS (37 tools, list_pages, snapshot, screenshot 170,214 B saved probe-shot.png); mcp-client unit tests 13/13 PASS; index.js import clean; node --check OK. Consent-dialog blocker screenshot-verified (screen-now.png, deleted after inspection). Main :3080/:3081 untouched (bridge-info still old code on :3081 — restart with new code is a user step).
+- Validation: 2026-12-14 evidence — bridge curl suite on :3091 PASS (404 pre-select, 200 select, active==selected); MCP probe PASS (37 tools, list_pages, snapshot, screenshot 170,214 B saved probe-shot.png); mcp-client unit tests 13/13 PASS; index.js import clean; node --check OK. 2026-12-15 LIVE (user answered Chrome's "Allow remote debugging?" consent): full loop through the REAL plugin service against the MAIN bridge (:3081 restarted to new code, pid 400432, health OK): listTabs -> only selected tab; take_snapshot 12,032 chars with uid=1_0; readPage 300 chars; navigate DENIED for non-allowlisted URL; screenshot 308,032 b64 chars; audit lines ok/DENIED/ok/ok at ~/.dsh/chrome-eye-browser-audit.jsonl. Mock-ctx plugin test (no DSH boot): 9/9 PASS incl. getElementRect live rect (16,24 220x24), audit 4 lines with DENIED. Parse unit tests 17/17 (incl. chrome-devtools-mcp fenced+quoted evaluate output shape). Root-cause fix this round: mcp-client parseEvalText now unwraps ```json fences + JSON-string quoting. Also updated the chrome-eye preset persona (prefix/suffix) in /home/cztl/bundles/chrome-eye-preset/cordis.patch.yml to the MCP semantics (snapshot→uid flow, single selected tab, allowlist) — takes effect on the user's next DSH restart, not yet live.
 - Git tag: none
 - Release candidate: no
 - Fix/retry rounds: 0/2
