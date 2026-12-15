@@ -1,5 +1,5 @@
 import { Cordis } from '@deepseek-ai/cordis';
-import ChromeEyeToolsPlugin from '/mnt/f/ai/chrome-eye/plugins/chrome-eye-tools/index.js';
+import ChromeEyeToolsPlugin from '/mnt/d/ai/chrome-eye/plugins/chrome-eye-tools/index.js';
 
 const cordis = new Cordis();
 const plugin = new ChromeEyeToolsPlugin({});

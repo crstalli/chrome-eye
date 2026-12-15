@@ -112,7 +112,7 @@ const HOST = process.env.CHROME_EYE_BRIDGE_HOST ?? '0.0.0.0';
 const PORT = Number(process.env.CHROME_EYE_BRIDGE_PORT ?? 3081);
 const MAX_BODY = 64 * 1024 * 1024; // base64 screenshots can be several MB
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // /mnt/f/ai/chrome-eye
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // /mnt/d/ai/chrome-eye
 const CAPTURES_DIR = join(ROOT, 'captures');
 const AUDIT_DB_PATH = join(ROOT, 'captures', 'audit.db');
 

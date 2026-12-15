@@ -12,7 +12,7 @@ parentheses refer to `DETAILED-PLAN.md`.
    `curl.exe -sI http://127.0.0.1:3080` → `HTTP/1.1 200`.
    (Use `curl.exe` — bare `curl` in PowerShell is an alias for Invoke-WebRequest.)
 3. **WSL #2:** start the bridge:
-   `node /mnt/f/ai/chrome-eye/bridge/bridge.mjs`
+   `node /mnt/d/ai/chrome-eye/bridge/bridge.mjs`
    (same file as Windows path `F:\ai\chrome-eye\bridge\bridge.mjs`).
    Expect log line: `chrome-eye bridge listening on http://127.0.0.1:3081`.
 4. **PowerShell:** `curl.exe http://127.0.0.1:3081/health` → `{"ok":true}` (T9.2).
@@ -45,9 +45,9 @@ parentheses refer to `DETAILED-PLAN.md`.
 13. In the panel, click **Share this page**.
     Accept (T9.3): green status next to the button:
     `Shared "<page title>" (text + screenshot) → bridge HTTP 200`.
-14. **WSL #1:** `ls -lt /mnt/f/ai/chrome-eye/captures/ | head -3`
+14. **WSL #1:** `ls -lt /mnt/d/ai/chrome-eye/captures/ | head -3`
     → a new file `<ts>.json` whose name ≈ `TS` (within a few seconds).
-15. **WSL #1:** `cat /mnt/f/ai/chrome-eye/captures/<ts>.json | head -30`
+15. **WSL #1:** `cat /mnt/d/ai/chrome-eye/captures/<ts>.json | head -30`
     → JSON with `url`, `title`, `visibleText`, `links`, `headings`, and
     `image` (base64 PNG) — `visibleText` should contain words from the page.
 
@@ -56,7 +56,7 @@ parentheses refer to `DETAILED-PLAN.md`.
 16. **WSL #2:** press `Ctrl+C` to stop the bridge.
 17. Click **Share this page** again.
     Accept: **red** status `Share failed: <error>` (network error).
-18. **WSL #2:** restart with `node /mnt/f/ai/chrome-eye/bridge/bridge.mjs`.
+18. **WSL #2:** restart with `node /mnt/d/ai/chrome-eye/bridge/bridge.mjs`.
     **PowerShell:** `curl.exe http://127.0.0.1:3081/health` → `{"ok":true}`.
     Click **Share this page** once more → green `... bridge HTTP 200` again.
 

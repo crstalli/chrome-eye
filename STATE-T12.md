@@ -49,7 +49,7 @@ Rule: all durable progress lives in FILES. Conversation is disposable.
 - 2026-09-11 checkpoint: NONE launched — user ordered: DO NOT launch subagents until
   after the model restart. On resume, spawn per procedure step 4 (A+B+C one wave).
 - Bridge: RESTARTED as managed background job `bash-1` (node bridge.mjs from
-  /mnt/f/ai/chrome-eye/bridge) at checkpoint; `:3081/health` → 200 {"ok":true}.
+  /mnt/d/ai/chrome-eye/bridge) at checkpoint; `:3081/health` → 200 {"ok":true}.
   A resumed session: check `job_list` first — if `bash-1` still runs, the bridge is UP,
   do NOT start another. If it died, re-run the same command as a managed job (never nohup).
 - 2026-09-12 00:14: spawned A×2 (accidental double-spawn), B×2 (accidental double-spawn),
@@ -112,7 +112,7 @@ FIRST actions before touching extension/*:
    re-launch that brief (it is self-contained). If no progress file → fresh spawn.
 3. Check bridge: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3081/health` →
    000 = down → restart THE bridge as a **managed background job** (`node
-   bridge/bridge.mjs` from `/mnt/f/ai/chrome-eye/bridge`, or per bridge/test.sh start
+   bridge/bridge.mjs` from `/mnt/d/ai/chrome-eye/bridge`, or per bridge/test.sh start
    path — inspect first), verify 200. NEVER nohup; never a second instance (check
    `job_list` first — a running job = bridge already up).
 4. **USER STANDING ORDER (2026-09-12): max ONE subagent active at a time.** Sequential

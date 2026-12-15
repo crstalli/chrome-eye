@@ -1,6 +1,6 @@
 # TASK QUEUE — chrome-eye phase 2 (worker: execute ONE task at a time, top-down)
 
-After each task: set its status in `/mnt/f/ai/facilitator_status.json` (tasks.<id>.status = done/blocked + one-line note). Do not start the next task until the status file is updated. Targeted reads only.
+After each task: set its status in `/mnt/d/ai/facilitator_status.json` (tasks.<id>.status = done/blocked + one-line note). Do not start the next task until the status file is updated. Targeted reads only.
 
 ## A. workspaces in plugin + session sync (workspaces_plugin_fix, session_sync)
 - Files: `extension/sw.js` (findPanelGuiFrame ~107-139, msg handlers ~466-517), `extension/scraper.js` (scrape ~93-185, collapsed-group cap ~226-237), `extension/panel.js` (tree fetch/render ~207-228).
@@ -101,7 +101,7 @@ G1 — panel UI polish (extension/panel.html + panel.js ONLY, no manifest change
 G2 — zero-launch bridge (permanent, survives DSH restarts and reboots):
 - Write /home/cztl/.config/systemd/user/chrome-eye-bridge.service:
   [Unit] Description=chrome-eye bridge (127.0.0.1:3081 → :3080 auth proxy)
-  [Service] ExecStart=<abs node path> /mnt/f/ai/chrome-eye/bridge/bridge.mjs (use `command -v node`), WorkingDirectory=/mnt/f/ai/chrome-eye, Restart=always, RestartSec=2
+  [Service] ExecStart=<abs node path> /mnt/d/ai/chrome-eye/bridge/bridge.mjs (use `command -v node`), WorkingDirectory=/mnt/d/ai/chrome-eye, Restart=always, RestartSec=2
   [Install] WantedBy=default.target
 - `systemctl --user daemon-reload && systemctl --user enable --now chrome-eye-bridge` then verify `systemctl --user status chrome-eye-bridge` = active (running).
 - FALLBACK if systemctl --user fails (e.g. no user dbus in WSL): create bridge/start.sh (nohup node bridge/bridge.mjs, pidfile bridge/bridge.pid, simple while-true restart loop, log to bridge/bridge.log), run it, and report which path you used. Keep the unit file either way.

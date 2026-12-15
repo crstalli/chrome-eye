@@ -5,7 +5,7 @@ Filed: 2026-09-20 by the coordinator (NFL project).
 
 ## Why
 
-The NFL project (`/mnt/f/ai/projects/nfl`) ingests DraftKings DFS salaries via
+The NFL project (`/mnt/d/ai/projects/nfl`) ingests DraftKings DFS salaries via
 `src/ingest_salaries.py`, which needs the user's `DK_SESSION` cookie. The user is
 logged into DraftKings in Chrome. Today the cookie is copied by hand (DevTools →
 Application → Cookies). Goal: **when a draftkings.com tab is added as context
@@ -46,7 +46,7 @@ for manual runs.
 - `src/ingest_salaries.py`: cookie via `--cookie` / `--cookie-file` / env
   `DK_SESSION`; `--seasons` defaults to the current year; 401/403 = expired or
   incomplete cookie → aborts (no retry); self-diagnosing parser.
-- Cookie file location: `/mnt/f/ai/projects/nfl/data/keys/dk_session.txt`
+- Cookie file location: `/mnt/d/ai/projects/nfl/data/keys/dk_session.txt`
   (gitignored).
 
 ## Requirements (extension side — the build agent's work)
@@ -106,7 +106,7 @@ A 🎟 badge on the staged row when its cookie was captured.
 
 ### R5 — start-stack.sh
 Start the receiver alongside the existing stack, e.g.:
-`node /mnt/f/ai/chrome-eye/bridge/dk-receiver.mjs &` (match the script's
+`node /mnt/d/ai/chrome-eye/bridge/dk-receiver.mjs &` (match the script's
 existing style; it binds 3082, exits cleanly on port conflict).
 
 ### R6 — security invariants (non-negotiable)
@@ -128,7 +128,7 @@ once the cookie is fresh) and keep the extension to capture-on-stage only.
 - **A1** `curl http://127.0.0.1:3082/health` → `{"ok":true,...}`.
 - **A2** Logged into draftkings.com in Chrome → open the side panel (auto-stages
   the active DK tab) → within seconds,
-  `/mnt/f/ai/projects/nfl/data/keys/dk_session.txt` exists, mode `600`,
+  `/mnt/d/ai/projects/nfl/data/keys/dk_session.txt` exists, mode `600`,
   contains `DK_SESSION=<real value>`.
 - **A3** The `/share` payload for that tab carries `cookieMeta` with names only
   — no values. (R4: row shows the 🎟 badge.)
@@ -144,7 +144,7 @@ once the cookie is fresh) and keep the extension to capture-on-stage only.
 ## Handoff prompt (paste to the build agent)
 
 ```
-New requirement for Chrome Eye: /mnt/f/ai/chrome-eye/REQ-dk-cookies.md — read
+New requirement for Chrome Eye: /mnt/d/ai/chrome-eye/REQ-dk-cookies.md — read
 it fully first. Goal: when a draftkings.com tab is staged as context, also
 capture its cookies (HttpOnly included) via the chrome.cookies API and POST
 them to the local receiver; the receiver persists the cookie and can trigger

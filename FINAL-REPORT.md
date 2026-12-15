@@ -51,7 +51,7 @@ All 6 original bugs + task E (auth proxy) + task F (click flow) + task F2 (bridg
 7. If the bridge is ever stopped, the panel shows a dark "Bridge offline" card (no white box) and auto-recovers (reloads the iframe) the moment it's back — no reload of the panel needed.
 
 ## RESUME
-`cat /mnt/f/ai/facilitator_status.json && bash /mnt/f/ai/chrome-eye/verify.sh`
+`cat /mnt/d/ai/facilitator_status.json && bash /mnt/d/ai/chrome-eye/verify.sh`
 
 ## Task H — in-panel "Add tabs" rework + workspace-selector fix (done, 2026-09-16)
 - H1: add-to-session staging moved from the full-window white overlay (content.js) into a dark 36px `#stage-row` at the top of the panel (panel.html/panel.js): "Add tabs (n)" toggle + staged chips (✕) + green "→ Add to session" + a clean dark checkable tab-list dropdown (favicon, title, url, ✓; active tab marked "· current tab"). Matches the gemini / DSH "Add tabs" design the user referenced.

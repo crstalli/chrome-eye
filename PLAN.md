@@ -17,7 +17,7 @@ esp. wire injection at CP-7).
 **Testing strategy (settled 2026-07-02):** podman is permanently dead in this WSL
 (setuid-nobody newuidmap + no_new_privs blocks sudo) — abandoned. Use a local
 chrome-for-testing **full** `chrome` binary (`--headless=new`; headless-shell/legacy do NOT
-run MV3 service workers) in `/mnt/f/ai/chrome-eye/test/chrome/`, missing libs extracted via
+run MV3 service workers) in `/mnt/d/ai/chrome-eye/test/chrome/`, missing libs extracted via
 `dpkg -x` from archive.ubuntu.com (resolute) into `test/chrome-libs/` + `LD_LIBRARY_PATH`,
 run with `--no-sandbox`. See `test/chrome-setup.md`. User's Windows Chrome is reserved for
 manual CP-9 end-to-end (deferred to the end).
@@ -59,7 +59,7 @@ Windows Chrome — "Chrome Eye" side panel (Gemini-style, bottom actions bar)
   Bridge protocol = the DSH wire protocol itself (reuse `dsh-client-connection` client code —
   do NOT guess REST routes; gateway is Typert Remote over Cordis, §5.4).
 - **MVP for share** (fallback; wire injection is SOLVED — CP-3.5 §7(b) — but sw.js sends no
-  sessionId yet): bridge writes the capture to `/mnt/f/ai/chrome-eye/captures/` and I read it; chat
+  sessionId yet): bridge writes the capture to `/mnt/d/ai/chrome-eye/captures/` and I read it; chat
   continues in the embedded GUI.
 
 ## 2. Checkpoints
@@ -90,7 +90,7 @@ Windows Chrome — "Chrome Eye" side panel (Gemini-style, bottom actions bar)
 ## 3. Layout (to be created after CP-3)
 
 ```
-/mnt/f/ai/chrome-eye/
+/mnt/d/ai/chrome-eye/
   PLAN.md            ← this file (checkpoints)
   extension/
     manifest.json    MV3, side_panel + activeTab + scripting + storage + host perms http://127.0.0.1:3080/* + :3081/*
@@ -143,7 +143,7 @@ Windows Chrome — "Chrome Eye" side panel (Gemini-style, bottom actions bar)
    only matters for NAT fallback).
 6. **Env:** DSH checkout `/mnt/f/npm-global/lib/node_modules/@deepseek-ai/dsh` v0.1.1-rc.2
    (inspect-only, never modify); `DSH_HOME=/home/cztl/.dsh`; Node v24.19.0, pure Node,
-   **no npm installs**; `/mnt/f/ai` = Windows `F:\ai` (extension loads with no copy step).
+   **no npm installs**; `/mnt/d/ai` = Windows `F:\ai` (extension loads with no copy step).
 7. **`dsh-headless`** = one-shot bundle (direct Agent/Session runner, no Host/HTTP/browser
    layer) — fallback only if wire attach somehow fails.
 
@@ -158,5 +158,5 @@ Windows Chrome — "Chrome Eye" side panel (Gemini-style, bottom actions bar)
 
 ## 7. Do not disturb
 
-`/mnt/f/ai/gpu-intel-arc-pro-b65.md`, `/mnt/f/ai/searxng/`, Obsidian vault dirs,
+`/mnt/d/ai/gpu-intel-arc-pro-b65.md`, `/mnt/d/ai/searxng/`, Obsidian vault dirs,
 the DSH checkout (inspect-only).

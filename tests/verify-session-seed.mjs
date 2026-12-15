@@ -6,9 +6,9 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const EXT = '/mnt/f/ai/chrome-eye/extension';
-const CHROME = '/mnt/f/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
-const LIBS = '/mnt/f/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu';
+const EXT = '/mnt/d/ai/chrome-eye/extension';
+const CHROME = '/mnt/d/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
+const LIBS = '/mnt/d/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu';
 const PORT = 9333;
 const EXTID = 'mlolgaoijponghgfnlcljlohnhlpnhkd'; // stable unpacked id
 const PANEL = `chrome-extension://${EXTID}/panel.html`;

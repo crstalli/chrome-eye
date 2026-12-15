@@ -30,7 +30,7 @@ queue — so the model sees those pages on your next prompt.
 1. **Start the bridge** in a WSL terminal and keep it running:
 
    ```bash
-   node /mnt/f/ai/chrome-eye/bridge/bridge.mjs
+   node /mnt/d/ai/chrome-eye/bridge/bridge.mjs
    ```
 
    Verify with `curl http://127.0.0.1:3081/health` → `{"ok":true}`.
@@ -60,7 +60,7 @@ queue — so the model sees those pages on your next prompt.
 ## Troubleshooting
 
 - **Share fails with a network error** — the bridge is not running (or is on a
-  different port). Start it: `node /mnt/f/ai/chrome-eye/bridge/bridge.mjs`; the
+  different port). Start it: `node /mnt/d/ai/chrome-eye/bridge/bridge.mjs`; the
   chip share reaches `http://127.0.0.1:3081/share` only.
 - **`403` on `:3080/api`** — this is the DSH trust fence, working as designed:
   requests carrying `Origin: chrome-extension://…` are rejected. Extension

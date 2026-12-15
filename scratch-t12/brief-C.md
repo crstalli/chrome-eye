@@ -38,11 +38,11 @@ DSH client bundle tree (non-minified):
   (WS to its own :3080 host dropped? agent session ended? backend restarted?).
 
 Extension side (read-only reference):
-- `/mnt/f/ai/chrome-eye/extension/sw.js` — `SHARE_ENDPOINT = 'http://127.0.0.1:3081/share'`;
+- `/mnt/d/ai/chrome-eye/extension/sw.js` — `SHARE_ENDPOINT = 'http://127.0.0.1:3081/share'`;
   which flows depend on the bridge (share, /api forwarding).
-- `/mnt/f/ai/chrome-eye/bridge/bridge.mjs` — what the bridge proxies; confirm the GUI
+- `/mnt/d/ai/chrome-eye/bridge/bridge.mjs` — what the bridge proxies; confirm the GUI
   iframe NEVER needs the bridge (it talks same-origin to :3080 directly).
-- `/mnt/f/ai/chrome-eye/CP-3.5.md` §2 (wire protocol) + §9 (T12 recon) for locked facts.
+- `/mnt/d/ai/chrome-eye/CP-3.5.md` §2 (wire protocol) + §9 (T12 recon) for locked facts.
 
 ## Live-state snapshot (run and record in the findings file)
 - `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3081/health` (000 = bridge down)

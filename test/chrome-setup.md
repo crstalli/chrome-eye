@@ -7,7 +7,7 @@ Chrome on this WSL host. No podman/docker is required (the original
 ## Run
 
 ```bash
-bash /mnt/f/ai/chrome-eye/test/run.sh
+bash /mnt/d/ai/chrome-eye/test/run.sh
 ```
 
 Expected result (observed, 3 consecutive runs):

@@ -1,4 +1,6 @@
-captures/*.db
-captures/*.db-wal
-captures/*.db-shm
+scratch/
+test/.chrome-test/
+test/chrome/
+captures/
+*.log
 node_modules/

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Chrome Eye headless test harness orchestrator (local headless Chrome on WSL, no podman).
-# Usage: bash /mnt/f/ai/chrome-eye/test/run.sh
+# Usage: bash /mnt/d/ai/chrome-eye/test/run.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

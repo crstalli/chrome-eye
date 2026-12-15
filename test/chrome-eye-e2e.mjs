@@ -7,9 +7,9 @@ import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 
-const CHROME = '/mnt/f/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
-const EXT = '/mnt/f/ai/chrome-eye/extension';
-const CAPS = '/mnt/f/ai/chrome-eye/captures';
+const CHROME = '/mnt/d/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
+const EXT = '/mnt/d/ai/chrome-eye/extension';
+const CAPS = '/mnt/d/ai/chrome-eye/captures';
 const PROFILE = '/tmp/chrome-eye-e2e-profile-' + Date.now();
 const CDP_PORT = 9333;
 const BASE = `http://127.0.0.1:${CDP_PORT}`;
@@ -79,7 +79,7 @@ const chrome = spawn(CHROME, [
   '--disable-extensions-except=' + EXT,
   '--window-size=1400,900',
   '--headless=new',
-], { env: { ...process.env, LD_LIBRARY_PATH: '/mnt/f/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu' }, stdio: ['ignore', 'pipe', 'pipe'] });
+], { env: { ...process.env, LD_LIBRARY_PATH: '/mnt/d/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let chromeLog = '';
 chrome.stderr.on('data', (d) => { chromeLog += d.toString(); });
 chrome.stdout.on('data', (d) => { chromeLog += d.toString(); });

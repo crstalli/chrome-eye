@@ -10,7 +10,7 @@
    - **Trust fence:** extension pages must NEVER fetch `http://127.0.0.1:3080/api/*` directly (403). Extension-originated API calls go only through the Node bridge on `127.0.0.1:3081` (plain Node → no Origin header). The iframe's *own* same-origin traffic is fine unmodified.
    - Wire protocol is **LOCKED** (CP-3.5 §2): unary call = `POST /api/<channel>/<endpoint>`, body `{ type:'client-request', rpcId, method, payload }`; response `{ type:'server-response', rpcId, result:{ok,value|error} }`. Reuse `dsh-client-connection` client code/types; do NOT guess REST routes.
    - No DSH modification (checkout inspect-only). No npm installs (pure Node 24 + pure files). No `sessions/*` RPC exists on the remote surface — do not invent one.
-   - Scratch only under `/mnt/f/ai`. Do not disturb: `gpu-intel-arc-pro-b65.md`, `searxng/`, Obsidian vault dirs, the DSH checkout.
+   - Scratch only under `/mnt/d/ai`. Do not disturb: `gpu-intel-arc-pro-b65.md`, `searxng/`, Obsidian vault dirs, the DSH checkout.
 5. Keep `CP-3.5.md` current at every checkpoint boundary (user restarts agents often).
 
 **Legend:** `Task comple`: ✅ done · 🔄 in progress · ⏳ pending · ⬜ blocked. `Task reviewed`: ✅ confirmed · — not yet. Tasks marked **(user)** need the user in Chrome/Windows; everything else is doable by an agent in this workspace.
@@ -23,7 +23,7 @@
 |----|------|-------------------|----------|-------------|---------------|
 | T0.1 | DSH GUI reachable at `http://127.0.0.1:3080` | `curl -sI http://127.0.0.1:3080` returns 200 + HTML | main | ✅ 07-01 | ✅ |
 | T0.2 | DSH checkout readable (inspect-only) | `ls` + read of `dsh-client-connection` succeeds | main | ✅ 07-01 | ✅ |
-| T0.3 | Scratch dir writable under `/mnt/f/ai` | write+delete a test file in `chrome-eye/` | main | ✅ 07-01 | ✅ |
+| T0.3 | Scratch dir writable under `/mnt/d/ai` | write+delete a test file in `chrome-eye/` | main | ✅ 07-01 | ✅ |
 
 ## CP-4 — Extension skeleton (`chrome-eye/extension/`)
 
@@ -92,7 +92,7 @@
 | ID | Task | Test (acceptance) | Taken by | Task comple | Task reviewed |
 |----|------|-------------------|----------|-------------|---------------|
 | T9.1 **(user)** | Load unpacked extension (fresh profile state) | no errors in `chrome://extensions` | user | ⏳ | — |
-| T9.2 | Start bridge | `node /mnt/f/ai/chrome-eye/bridge/bridge.mjs` runs; `curl :3081/health` → ok | user/agent | ✅ 09-08 — runs as a managed background job (ops note in "Current state") | — |
+| T9.2 | Start bridge | `node /mnt/d/ai/chrome-eye/bridge/bridge.mjs` runs; `curl :3081/health` → ok | user/agent | ✅ 09-08 — runs as a managed background job (ops note in "Current state") | — |
 | T9.3 **(user)** | Open panel, look at a page, click **Share this page** | page text (+screenshot) written to `captures/<unix-ts>.json` (MVP fallback — sw.js sends no `sessionId`; open: who supplies it; live injection: open, see CP-3.5.md §7(b)) | user | ⏳ (after T7.10, T9.2) | — |
 | T9.4 **(user)** | Session sync proof: type a prompt in the panel; watch the desktop browser at `:3080` (and vice versa) | input + streaming status visible in **both** UIs, same session | user | ⏳ (after T9.3) | — |
 | T9.5 **(user)** | Full control parity: select session, model, permissions, run a command from the panel's embedded GUI | each control behaves identically to the standalone UI | user | ⏳ (after T9.4) | — |
@@ -101,7 +101,7 @@
 
 | ID | Task | Test (acceptance) | Taken by | Task comple | Task reviewed |
 |----|------|-------------------|----------|-------------|---------------|
-| T10.1 | Delete CP-3.5 §6 scratch artifacts: `.gui.html`, `.gui-index.js`, `.gui-vendor.js`, `.gui-chunks.txt`, `.guichunks/` | `ls chrome-eye/` shows none of them | agent | ✅ 07-02 (deleted from `/mnt/f/ai/`, verified absent) | — |
+| T10.1 | Delete CP-3.5 §6 scratch artifacts: `.gui.html`, `.gui-index.js`, `.gui-vendor.js`, `.gui-chunks.txt`, `.guichunks/` | `ls chrome-eye/` shows none of them | agent | ✅ 07-02 (deleted from `/mnt/d/ai/`, verified absent) | — |
 | T10.2 | Final checkpoint update: `PLAN.md` CP-4…CP-9 statuses + `CP-3.5.md` "all done" note | both files consistent with ✅ rows above | agent | ⏳ (after T10.1) | — |
 
 ## T11 — Gemini-style integration (user request 2026-09-08)

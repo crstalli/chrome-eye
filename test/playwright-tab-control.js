@@ -13,18 +13,18 @@
 // Uses headless Chrome-for-Testing + CDP. Port 9333 (CDP), 3456 (fixture server).
 // Uses the LIVE bridge at :3081 (does NOT start or stop it).
 
-const { chromium } = require('/mnt/f/ai/chrome-eye/node_modules/playwright');
+const { chromium } = require('/mnt/d/ai/chrome-eye/node_modules/playwright');
 const { spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
 
-const CHROME_BIN = '/mnt/f/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
-const EXTENSION_PATH = '/mnt/f/ai/chrome-eye/extension';
+const CHROME_BIN = '/mnt/d/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
+const EXTENSION_PATH = '/mnt/d/ai/chrome-eye/extension';
 const BRIDGE_URL = 'http://127.0.0.1:3081';
 const CDP_PORT = 9333;
 const PROFILE_DIR = path.join(os.tmpdir(), 'chrome-eye-tab-' + Date.now());
-const LIBS_PATH = '/mnt/f/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu';
+const LIBS_PATH = '/mnt/d/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu';
 const FIXTURE_URL = 'http://localhost:3456/';
 
 var chromeProc = null;

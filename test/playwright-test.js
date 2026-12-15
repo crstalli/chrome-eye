@@ -8,18 +8,18 @@
 //   5. Auto-hide after 8s
 //   6. ssUserDismissed prevents re-opening
 
-const { chromium } = require('/mnt/f/ai/chrome-eye/node_modules/playwright');
+const { chromium } = require('/mnt/d/ai/chrome-eye/node_modules/playwright');
 const { spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
 
-const CHROME_BIN = '/mnt/f/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
-const EXTENSION_PATH = '/mnt/f/ai/chrome-eye/extension';
+const CHROME_BIN = '/mnt/d/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
+const EXTENSION_PATH = '/mnt/d/ai/chrome-eye/extension';
 const BRIDGE_URL = 'http://127.0.0.1:3081';
 const CDP_PORT = 9333;
 const PROFILE_DIR = path.join(os.tmpdir(), 'chrome-eye-pw-' + Date.now());
-const LIBS_PATH = '/mnt/f/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu';
+const LIBS_PATH = '/mnt/d/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu';
 
 var chromeProc = null;
 var chromeLog = '';

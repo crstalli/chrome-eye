@@ -7,7 +7,7 @@ instead of requiring a separate real :3080 browser tab. And make the overlay clo
 the panel (toggle). Target UX: "act just like gemini plugin for chrome" — self-contained panel.
 
 ## Context (all verified by the facilitator)
-- Workspace: `/mnt/f/ai/chrome-eye`. Extension = pure files, MV3, no build step, loaded
+- Workspace: `/mnt/d/ai/chrome-eye`. Extension = pure files, MV3, no build step, loaded
   unpacked from `extension/`. Side panel = `extension/panel.html` embedding the REAL DSH GUI
   in `#dsh-iframe` → `http://127.0.0.1:3080`.
 - Existing feature (T11.3/T11.4, working): `panel.js` → `swRequest()` → SW handlers

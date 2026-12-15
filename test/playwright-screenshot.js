@@ -6,19 +6,19 @@
 // 4. Assert: after the capture, the ACTIVE tab is restored to A
 //    (the whole point of the restore logic in captureTabScreenshot)
 
-const { chromium } = require('/mnt/f/ai/chrome-eye/node_modules/playwright');
+const { chromium } = require('/mnt/d/ai/chrome-eye/node_modules/playwright');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const CHROME_BIN = '/mnt/f/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
-const EXT_DIR = '/mnt/f/ai/chrome-eye/extension';
+const CHROME_BIN = '/mnt/d/ai/chrome-eye/test/chrome/chrome-linux64/chrome';
+const EXT_DIR = '/mnt/d/ai/chrome-eye/extension';
 const BRIDGE = 'http://127.0.0.1:3081';
 const CDP = 9333;
-const LIBS = '/mnt/f/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu';
+const LIBS = '/mnt/d/ai/chrome-eye/test/chrome-libs/usr/lib/x86_64-linux-gnu';
 const UDATA = path.join(os.tmpdir(), 'ce-screenshot-' + Date.now());
-const CAPT = '/mnt/f/ai/chrome-eye/captures';
+const CAPT = '/mnt/d/ai/chrome-eye/captures';
 
 let chromeProc = null;
 function cleanup() {

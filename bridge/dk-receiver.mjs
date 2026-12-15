@@ -13,7 +13,7 @@
  *
  *   - validates the origin against the allowlist (403 otherwise)
  *   - writes the full cookie header string ("a=b; c=d") to DK_COOKIE_FILE
- *     (default /mnt/f/ai/projects/nfl/data/keys/dk_session.txt), mode 0600
+ *     (default /mnt/d/ai/projects/nfl/data/keys/dk_session.txt), mode 0600
  *   - optionally spawns the salary ingest (body.run === true or
  *     DK_AUTO_INGEST=1):
  *       <DK_INGEST_CWD>/.venv/bin/python -m src.ingest_salaries \
@@ -35,11 +35,11 @@
  * Env:
  *   DK_RECEIVER_PORT   default 3082
  *   DK_COOKIE_ORIGINS  comma-separated, default "https://www.draftkings.com"
- *   DK_COOKIE_FILE     default /mnt/f/ai/projects/nfl/data/keys/dk_session.txt
- *   DK_INGEST_CWD      default /mnt/f/ai/projects/nfl
+ *   DK_COOKIE_FILE     default /mnt/d/ai/projects/nfl/data/keys/dk_session.txt
+ *   DK_INGEST_CWD      default /mnt/d/ai/projects/nfl
  *   DK_AUTO_INGEST     default 0; "1" makes every POST run the ingest
  *
- * Start:  node /mnt/f/ai/chrome-eye/bridge/dk-receiver.mjs
+ * Start:  node /mnt/d/ai/chrome-eye/bridge/dk-receiver.mjs
  */
 
 import { createServer } from 'node:http';
@@ -52,8 +52,8 @@ const HOST = '127.0.0.1';
 const PORT = Number(process.env.DK_RECEIVER_PORT ?? 3082);
 const ORIGINS = (process.env.DK_COOKIE_ORIGINS ?? 'https://www.draftkings.com')
   .split(',').map((s) => s.trim()).filter(Boolean);
-const COOKIE_FILE = process.env.DK_COOKIE_FILE ?? '/mnt/f/ai/projects/nfl/data/keys/dk_session.txt';
-const INGEST_CWD = process.env.DK_INGEST_CWD ?? '/mnt/f/ai/projects/nfl';
+const COOKIE_FILE = process.env.DK_COOKIE_FILE ?? '/mnt/d/ai/projects/nfl/data/keys/dk_session.txt';
+const INGEST_CWD = process.env.DK_INGEST_CWD ?? '/mnt/d/ai/projects/nfl';
 const AUTO_INGEST = process.env.DK_AUTO_INGEST === '1';
 const MAX_BODY = 1 * 1024 * 1024; // cookie strings are small; 1 MB cap
 

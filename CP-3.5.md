@@ -89,7 +89,7 @@ guessing (NEXT STEP (b)).
 - No anti-iframe headers; `127.0.0.1` is potentially trustworthy → extension page may
   iframe plain-HTTP loopback (no mixed-content block).
 
-## 6. Scratch artifacts (clean up before final delivery; under /mnt/f/ai)
+## 6. Scratch artifacts (clean up before final delivery; under /mnt/d/ai)
 
 `.gui.html` · `.gui-index.js` · `.gui-vendor.js` · `.gui-chunks.txt` (43 **relative**
 chunk URLs) · `.guichunks/` (all 43 chunks, 3.4 MB, filenames
@@ -116,15 +116,15 @@ chunk URLs) · `.guichunks/` (all 43 chunks, 3.4 MB, filenames
   "send context into a session".
 - **(c)** Present the decision-complete plan via `exit_plan_mode` (must be the ONLY tool
   call in that response).
-- **(d)** On approval, build `/mnt/f/ai/chrome-eye/` per PLAN.md CP-4…CP-9, keeping this
+- **(d)** On approval, build `/mnt/d/ai/chrome-eye/` per PLAN.md CP-4…CP-9, keeping this
   checkpoint file updated at each checkpoint boundary.
 
 ## 8. Constraints still in force
 
 - **Plan mode is ACTIVE for the plan step**: no code/build until the expanded plan is
   presented via `exit_plan_mode` and the user approves it in that tool result.
-- Sandbox: workspace-write (`/mnt/f/ai` writable; `/tmp` is NOT persistent across bash
-  calls → all scratch lives under `/mnt/f/ai/`).
+- Sandbox: workspace-write (`/mnt/d/ai` writable; `/tmp` is NOT persistent across bash
+  calls → all scratch lives under `/mnt/d/ai/`).
 - DSH checkout is inspect-only. No npm installs. No DSH modification.
 - Extension pages must never `fetch` `http://127.0.0.1:3080/api/*` directly (403 per
   trust fence, §2).
