@@ -13,7 +13,8 @@
  *     the cookie is minted for), regardless of what the client sent.
  *   - The cookie is minted from the same secret the GUI uses
  *     (records["client-connection/browser-session"].payload.secret in
- *     ~/.dsh/.credentials.yaml): cookie NAME = "dsh-auth-" +
+ *     $DSH_HOME/.credentials.yaml, or ~/.dsh/.credentials.yaml when
+ *     DSH_HOME is unset): cookie NAME = "dsh-auth-" +
  *     base64url(sha256("127.0.0.1:3080")), VALUE = "v1." +
  *     base64url(JSON {version:1, authority, issuedAt, expiresAt}) + "." +
  *     base64url(HMAC-SHA256(secret, body)). It is re-minted before expiry
@@ -112,7 +113,7 @@ const HOST = process.env.CHROME_EYE_BRIDGE_HOST ?? '0.0.0.0';
 const PORT = Number(process.env.CHROME_EYE_BRIDGE_PORT ?? 3081);
 const MAX_BODY = 64 * 1024 * 1024; // base64 screenshots can be several MB
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // /mnt/f/ai/chrome-eye
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // /mnt/d/ai/chrome-eye
 const CAPTURES_DIR = join(ROOT, 'captures');
 const AUDIT_DB_PATH = join(ROOT, 'captures', 'audit.db');
 
@@ -197,7 +198,11 @@ initAudit();
 
 // --- minted auth cookie (mirrors @deepseek-ai/dsh-client-connection) --------
 
-const CREDS_PATH = join(homedir(), '.dsh', '.credentials.yaml');
+// Harness home: DSH_HOME when set (the user may have moved it off ~/.dsh),
+// otherwise ~/.dsh — mirrors how DSH itself resolves .credentials.yaml.
+const CREDS_PATH = process.env.DSH_HOME
+  ? join(process.env.DSH_HOME, '.credentials.yaml')
+  : join(homedir(), '.dsh', '.credentials.yaml');
 const COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // upstream hard cap
 const REMINT_BEFORE_MS = 10 * 60 * 1000; // re-mint 10 min before expiry
 
@@ -722,10 +727,12 @@ function tcActive(sessionId) {
   return s.tabs.get(s.activeTabId) || [...s.tabs.values()][0] || null;
 }
 let lastActiveTab = null; // { sessionId, tabId, url, title, windowId, at } — most recent selected tab (single-user loopback)
+let lastSession = null; // most recent session id touched (read fallback when no tab is in context)
 function tcUpsertTab({ sessionId, tabId, url, title, windowId, select }) {
   const s = tcSession(sessionId);
   const tab = { tabId, url, title, windowId, addedAt: Date.now() };
   s.tabs.set(String(tabId), tab);
+  lastSession = sessionId; // open-panel adds here (read tier) even without select
   if (select !== false) {
     s.activeTabId = String(tabId);
     lastActiveTab = { sessionId, tabId: String(tabId), url, title, windowId, at: tab.addedAt };
@@ -737,6 +744,16 @@ function tcDeselect({ sessionId, tabId }) {
   if (!s) return { selected: [], active: null };
   s.tabs.delete(String(tabId));
   if (s.activeTabId === String(tabId)) s.activeTabId = [...s.tabs.keys()][0] || null;
+  // Unchecking the currently controlled tab must ACTUALLY revoke control:
+  // the plugin's getSelectedTab reads lastActiveTab, so move it to the
+  // most recently added remaining selected tab — or clear it (user
+  // requirement 2026-12-16: "I should be able to uncheck it").
+  if (lastActiveTab && lastActiveTab.sessionId === sessionId && lastActiveTab.tabId === String(tabId)) {
+    const rest = [...s.tabs.values()];
+    lastActiveTab = rest.length
+      ? { sessionId, tabId: rest[rest.length - 1].tabId, url: rest[rest.length - 1].url, title: rest[rest.length - 1].title, windowId: rest[rest.length - 1].windowId, at: Date.now() }
+      : null;
+  }
   return { selected: tcList(s), active: s.activeTabId };
 }
 function tcReject(res, sessionId) {
@@ -1016,14 +1033,42 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/__chrome_eye/tab/active') {
       // For the DSH plugin (agent-called tools): the most recently selected tab.
-      if (!lastActiveTab) return sendJson(res, 404, { ok: false, error: 'no tab in context' }, CORS_HEADERS);
-      return sendJson(res, 200, { ok: true, tab: lastActiveTab }, CORS_HEADERS);
+      if (lastActiveTab) return sendJson(res, 200, { ok: true, tab: lastActiveTab, inContext: true }, CORS_HEADERS);
+      if (lastSession) {
+        const s = tabContext.get(lastSession);
+        if (s && s.tabs.size) {
+          let best = null;
+          for (const t of s.tabs.values()) if (!best || (t.addedAt || 0) >= (best.addedAt || 0)) best = t;
+          return sendJson(res, 200, { ok: true, tab: { sessionId: lastSession, tabId: String(best.tabId), url: best.url, title: best.title, windowId: best.windowId, at: best.addedAt }, inContext: false }, CORS_HEADERS);
+        }
+      }
+      return sendJson(res, 404, { ok: false, error: 'no tab in context' }, CORS_HEADERS);
     }
     if (req.method === 'POST' && url.pathname === '/__chrome_eye/tab/deselect') {
       const raw = (await readBody(req, 1024 * 1024)).toString('utf8') || '{}';
       let body; try { body = JSON.parse(raw); } catch { return sendJson(res, 400, { ok: false, error: 'invalid JSON' }, CORS_HEADERS); }
       const out = tcDeselect({ sessionId: String(body.sessionId ?? ''), tabId: body.tabId });
       return sendJson(res, 200, { ok: true, ...out }, CORS_HEADERS);
+    }
+    if (req.method === 'POST' && url.pathname === '/__chrome_eye/tab/revoke') {
+      // Revoke control (user requirement 2026-12-16): the side panel
+      // beacons here right before it unloads (closed/minimized), so the
+      // agent loses access to every tab until the panel is reopened —
+      // reopening auto-selects the current tab again. With a sessionId:
+      // revoke just that session; without: global revoke (single-user
+      // loopback).
+      const raw = (await readBody(req, 1024 * 1024)).toString('utf8') || '{}';
+      let body; try { body = JSON.parse(raw); } catch { return sendJson(res, 400, { ok: false, error: 'invalid JSON' }, CORS_HEADERS); }
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+      if (sessionId) {
+        tabContext.delete(sessionId);
+        if (lastActiveTab && lastActiveTab.sessionId === sessionId) lastActiveTab = null;
+      } else {
+        lastActiveTab = null;
+        tabContext.clear();
+      }
+      log('tab-context revoke', sessionId || '(all sessions)');
+      return sendJson(res, 200, { ok: true, revoked: true, sessionId: sessionId || null }, CORS_HEADERS);
     }
     // Everything else: full reverse proxy to the GUI (auth cookie attached).
     // The HTML document (GET /) is rewritten to inject the T2 session-restore
